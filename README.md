@@ -14,13 +14,11 @@ The decoder reads the §6.1 freetext conventions: app designator, GPS position, 
 
 ## Install
 
-PlatformIO, in `platformio.ini`:
+PlatformIO, in `platformio.ini`, pinned to a commit of `main` until the first release:
 
 ```ini
-lib_deps = mecp-org/mecp@0.0.0
+lib_deps = https://github.com/Blake-Latchford/mecp-cpp.git#<commit>
 ```
-
-Or copy `src/mecp.h` and `src/mecp.cpp` into your project.
 
 ## Use
 
@@ -86,7 +84,7 @@ A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decod
 
 `mecp::Message` is 436 bytes on a 32-bit target, as is a `mecp::Builder`, and holds no pointers, so it copies like any struct. By default it stores 48 codes and 189 bytes of freetext shared by its string fields, enough for any 200-byte message: `MECP/0/M01 ` is the shortest prefix. A longer input still decodes, with `truncated` set; conventions are then read from the stored freetext only.
 
-With every convention, on Cortex-M, `mecp::encode` needs about 1.1 KB of stack and `mecp::decode` about 0.6 KB. Under PlatformIO the library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting; copied into a project, it takes that project's flags, which must be gnu++11 or later. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
+With every convention, on Cortex-M, `mecp::encode` needs about 1.1 KB of stack and `mecp::decode` about 0.6 KB. The library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
 
 ## Conformance
 
