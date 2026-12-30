@@ -14,10 +14,10 @@ The decoder reads the §6.1 freetext conventions: app designator, GPS position, 
 
 ## Install
 
-PlatformIO, in `platformio.ini`, pinned to a commit of `main` until the first release:
+PlatformIO, in `platformio.ini`:
 
 ```ini
-lib_deps = https://github.com/Blake-Latchford/mecp-cpp.git#<commit>
+lib_deps = https://github.com/Blake-Latchford/mecp-cpp.git
 ```
 
 ## Use
