@@ -2,6 +2,7 @@
  * Compiles at every MECP_CONVENTIONS level, with and without the encoder. */
 #include "mecp.h"
 
+#include <limits>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,6 @@ using mecp::Severity;
 struct Vector {
   const char *title;
   const char *input;
-  size_t input_length;
   size_t code_count;
   const char *codes;         /* space-joined */
   size_t raw_code_count;     /* codes in the input, before any cut */
@@ -57,9 +57,19 @@ template <size_t size> void copy_into(char (&array)[size], size_t offset, const 
   (void)snprintf(array + offset, size - offset, "%s", text);
 }
 
+void code_text(mecp::Code code, char (&text)[4]) {
+  text[0] = code.category;
+  text[1] = static_cast<char>('0' + code.number / 10);
+  text[2] = static_cast<char>('0' + code.number % 10);
+  text[3] = '\0';
+}
+
 bool codes_match(const Message &message, const char *joined) {
-  for (size_t index = 0; index < message.code_count(); index++, joined += 4)
-    if (strncmp(message.code(index), joined, 3) != 0) return false;
+  char text[4] = {};
+  for (size_t index = 0; index < message.code_count(); index++, joined += 4) {
+    code_text(message.code(index), text);
+    if (strncmp(text, joined, 3) != 0) return false;
+  }
   return true;
 }
 
@@ -91,13 +101,13 @@ const char *expected_tail(const Vector &vector) {
 
 void check_decode(const Vector &vector) {
   Message message;
-  bool decoded = mecp::decode(vector.input, vector.input_length, message);
+  bool decoded = Message::decode(vector.input, message);
   bool truncated =
       vector.raw_code_count > mecp::code_capacity || vector.raw_freetext_bytes > mecp::freetext_capacity;
   size_t stored_codes = vector.code_count < mecp::code_capacity ? vector.code_count : mecp::code_capacity;
   const char *tail = expected_tail(vector);
 
-  check(mecp::is_message(vector.input, vector.input_length) == vector.valid, vector.title, "is_message");
+  check(mecp::is_message(vector.input) == vector.valid, vector.title, "is_message");
   if (!vector.valid) {
     check(!decoded, vector.title, "decoded an invalid message");
     return;
@@ -121,7 +131,8 @@ void check_decode(const Vector &vector) {
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
   check(message.has_timestamp() == vector.has_timestamp &&
-            (!vector.has_timestamp || (message.hour() == vector.hour && message.minute() == vector.minute)),
+            (!vector.has_timestamp ||
+             message.timestamp() == std::chrono::hours(vector.hour) + std::chrono::minutes(vector.minute)),
         vector.title, "timestamp");
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
@@ -137,13 +148,13 @@ void check_decode(const Vector &vector) {
   check(message.pax() == vector.pax, vector.title, "pax");
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
-  check(message.duration() == vector.duration, vector.title, "duration");
+  check(message.duration() == std::chrono::minutes(vector.duration), vector.title, "duration");
 #endif
 }
 
 Message decoded(const char *text) {
   Message message;
-  check(mecp::decode(text, strlen(text), message), text, "not decoded");
+  check(Message::decode(text, message), text, "not decoded");
   return message;
 }
 
@@ -158,7 +169,7 @@ int compare_codes(const void *left, const void *right) {
 /* The codes of `message`, in canonical order. */
 void sorted_codes(const Message &message, char (&codes)[mecp::code_capacity][4]) {
   for (size_t index = 0; index < message.code_count(); index++)
-    memcpy(codes[index], message.code(index), 4);
+    code_text(message.code(index), codes[index]);
   qsort(codes, message.code_count(), sizeof codes[0], compare_codes);
 }
 
@@ -179,8 +190,7 @@ bool same_message(const Message &left, const Message &right) {
          left.lon_e6() == right.lon_e6();
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
-  same = same && left.has_timestamp() == right.has_timestamp() && left.hour() == right.hour() &&
-         left.minute() == right.minute();
+  same = same && left.has_timestamp() == right.has_timestamp() && left.timestamp() == right.timestamp();
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
   same = same && strcmp(left.language(), right.language()) == 0;
@@ -202,7 +212,7 @@ bool same_message(const Message &left, const Message &right) {
 
 void check_encoded(const Vector &vector, const Builder &builder, const char *what) {
   char buffer[mecp::max_bytes + 1] = {};
-  EncodeResult result = mecp::encode(builder, buffer, sizeof buffer);
+  EncodeResult result = builder.encode(buffer, sizeof buffer);
   if (vector.transmittable)
     check(result == EncodeResult::encoded && strcmp(buffer, vector.canonical) == 0, vector.title, what);
   else
@@ -210,10 +220,8 @@ void check_encoded(const Vector &vector, const Builder &builder, const char *wha
 }
 
 /* The encoder's input: the case's message and expected conventions. */
-bool encoder_input(const Vector &vector, Builder &builder) {
+void encoder_input(const Vector &vector, Builder &builder) {
   const char *code = vector.codes;
-  bool fits = true;
-  if (vector.code_count > mecp::code_capacity) return false;
   builder = Builder();
   builder.set_severity(vector.severity);
   for (size_t index = 0; index < vector.code_count; index++, code += 4) {
@@ -222,30 +230,31 @@ bool encoder_input(const Vector &vector, Builder &builder) {
     builder.add_code(three);
   }
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
-  fits = fits && builder.set_app_designator(vector.app_designator);
+  builder.set_app_designator(vector.app_designator);
 #endif
 #if DECODES(MECP_THROUGH_GPS)
   if (vector.has_gps) builder.set_gps(mecp::Latitude(vector.lat_e6), mecp::Longitude(vector.lon_e6));
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
-  if (vector.has_timestamp) builder.set_timestamp(mecp::Hour(vector.hour), mecp::Minute(vector.minute));
+  if (vector.has_timestamp)
+    builder.set_timestamp(std::chrono::hours(vector.hour) + std::chrono::minutes(vector.minute));
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
-  fits = fits && builder.set_language(vector.language);
+  builder.set_language(vector.language);
 #endif
 #if DECODES(MECP_THROUGH_CALLSIGN)
-  fits = fits && builder.set_callsign(vector.callsign);
+  builder.set_callsign(vector.callsign);
 #endif
 #if DECODES(MECP_THROUGH_REFERENCE)
-  fits = fits && builder.set_reference(vector.reference);
+  builder.set_reference(vector.reference);
 #endif
 #if DECODES(MECP_THROUGH_PAX)
   builder.set_pax(vector.pax);
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
-  builder.set_duration(vector.duration);
+  builder.set_duration(std::chrono::minutes(vector.duration));
 #endif
-  return fits && builder.set_tail(vector.tail);
+  builder.set_tail(vector.tail);
 }
 
 /* With a convention past this build's level, the canonical form differs, so
@@ -253,9 +262,8 @@ bool encoder_input(const Vector &vector, Builder &builder) {
 void check_round_trip(const Vector &vector, const Message &message) {
   char buffer[mecp::max_bytes + 1] = {};
   Message again;
-  if (mecp::encode(Builder(message), buffer, sizeof buffer) != EncodeResult::encoded) return;
-  check(mecp::decode(buffer, strlen(buffer), again) && same_message(message, again), vector.title,
-        "round trip");
+  if (Builder(message).encode(buffer, sizeof buffer) != EncodeResult::encoded) return;
+  check(Message::decode(buffer, again) && same_message(message, again), vector.title, "round trip");
 }
 
 void check_encode(const Vector &vector) {
@@ -263,13 +271,12 @@ void check_encode(const Vector &vector) {
   Builder builder;
   if (!vector.canonical) return;
   if (last_convention(vector) > MECP_CONVENTIONS) {
-    if (mecp::decode(vector.input, vector.input_length, message) && !message.truncated())
-      check_round_trip(vector, message);
+    if (Message::decode(vector.input, message) && !message.truncated()) check_round_trip(vector, message);
     return;
   }
-  if (encoder_input(vector, builder)) check_encoded(vector, builder, "encode");
-  if (mecp::decode(vector.input, vector.input_length, message))
-    check_encoded(vector, Builder(message), "re-encode");
+  encoder_input(vector, builder);
+  check_encoded(vector, builder, "encode");
+  if (Message::decode(vector.input, message)) check_encoded(vector, Builder(message), "re-encode");
 }
 
 Builder message_with(Severity severity, const char *code) {
@@ -282,7 +289,7 @@ Builder message_with(Severity severity, const char *code) {
 void check_encode_result(const char *title, const Builder &builder, EncodeResult expected,
                          const char *expected_text) {
   char buffer[mecp::max_bytes + 1] = {};
-  EncodeResult result = mecp::encode(builder, buffer, sizeof buffer);
+  EncodeResult result = builder.encode(buffer, sizeof buffer);
   check(result == expected, title, "result");
   check(strcmp(buffer, expected_text) == 0, title, "message");
 }
@@ -292,19 +299,19 @@ void test_buffer_sizes() {
   char buffer[400] = {};
   char tail[200] = {};
 
-  check(mecp::encode(builder, buffer, 11) == EncodeResult::encoded && strcmp(buffer, "MECP/3/T05") == 0,
+  check(builder.encode(buffer, 11) == EncodeResult::encoded && strcmp(buffer, "MECP/3/T05") == 0,
         "buffer: room for the message and its NUL", "result");
-  check(mecp::encode(builder, buffer, 10) == EncodeResult::too_long && buffer[0] == '\0',
+  check(builder.encode(buffer, 10) == EncodeResult::too_long && buffer[0] == '\0',
         "buffer: no room for the NUL", "result");
-  check(mecp::encode(builder, buffer, 0) == EncodeResult::too_long, "buffer: size 0", "result");
+  check(builder.encode(buffer, 0) == EncodeResult::too_long, "buffer: size 0", "result");
 
   memset(tail, 'x', 189);
   builder.set_tail(tail);
-  check(mecp::encode(builder, buffer, sizeof buffer) == EncodeResult::encoded && strlen(buffer) == 200,
+  check(builder.encode(buffer, sizeof buffer) == EncodeResult::encoded && strlen(buffer) == 200,
         "buffer: a larger buffer still stops at 200 bytes", "200 bytes");
   tail[189] = 'x';
   builder.set_tail(tail);
-  check(mecp::encode(builder, buffer, sizeof buffer) == EncodeResult::too_long && buffer[0] == '\0',
+  check(builder.encode(buffer, sizeof buffer) == EncodeResult::too_long && buffer[0] == '\0',
         "buffer: a larger buffer still stops at 200 bytes", "201 bytes");
 }
 
@@ -331,11 +338,15 @@ void test_refusals() {
   builder = message_with(Severity::routine, "T05");
   builder.set_gps(mecp::Latitude(95000000), mecp::Longitude(0));
   check_encode_result("refuse: a latitude out of range", builder, EncodeResult::invalid_gps, "");
+  builder.set_gps(mecp::Latitude(0), mecp::Longitude(std::numeric_limits<double>::quiet_NaN()));
+  check_encode_result("refuse: a NaN longitude", builder, EncodeResult::invalid_gps, "");
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
   builder = message_with(Severity::routine, "T05");
-  builder.set_timestamp(mecp::Hour(24), mecp::Minute(0));
+  builder.set_timestamp(std::chrono::hours(24));
   check_encode_result("refuse: hour 24", builder, EncodeResult::invalid_timestamp, "");
+  builder.set_timestamp(std::chrono::minutes(-1));
+  check_encode_result("refuse: a time before midnight", builder, EncodeResult::invalid_timestamp, "");
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
   builder = message_with(Severity::routine, "T05");
@@ -366,8 +377,11 @@ void test_refusals() {
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
   builder = message_with(Severity::routine, "T05");
-  builder.set_duration(45);
+  builder.set_duration(std::chrono::minutes(45));
   check_encode_result("refuse: a duration without R03", builder, EncodeResult::invalid_duration, "");
+  builder = message_with(Severity::routine, "R03");
+  builder.set_duration(std::chrono::minutes(4294967296 + 45));
+  check_encode_result("refuse: a duration past int32", builder, EncodeResult::invalid_duration, "");
 #endif
   builder = message_with(Severity::routine, "T05");
   builder.set_tail("a\nb");
@@ -392,9 +406,9 @@ void test_encode() {
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
   builder = message_with(Severity::safety, "R03");
-  builder.set_duration(2 * 1440);
+  builder.set_duration(std::chrono::hours(48));
   check_encode_result("encode: whole days", builder, EncodeResult::encoded, "MECP/2/R03 2d");
-  builder.set_duration(90);
+  builder.set_duration(std::chrono::minutes(90));
   check_encode_result("encode: hours and minutes", builder, EncodeResult::encoded, "MECP/2/R03 1h30min");
 #endif
 #if DECODES(MECP_THROUGH_GPS)
@@ -406,44 +420,50 @@ void test_encode() {
 }
 
 void test_add_code() {
-  Builder builder;
-  check(!builder.add_code("M1") && !builder.add_code("M011"), "add_code: not three characters", "result");
-  check_encode_result("add_code: a refused code isn't added", builder, EncodeResult::invalid_codes, "");
+  Builder builder = message_with(Severity::routine, "T05");
+  builder.add_code("M1");
+  check_encode_result("add_code: not three characters", builder, EncodeResult::invalid_codes, "");
+  builder = message_with(Severity::routine, "T05");
+  builder.add_code("M011");
+  check_encode_result("add_code: not three characters", builder, EncodeResult::invalid_codes, "");
+  builder = Builder();
   for (size_t added = 0; added < mecp::code_capacity; added++)
     builder.add_code("M01");
-  check(!builder.add_code("M02"), "add_code: full", "result");
+  char encoded[mecp::max_bytes + 1] = {};
+  check(builder.encode(encoded, sizeof encoded) == EncodeResult::encoded, "add_code: full", "fits");
+  builder.add_code("M02");
+  check_encode_result("add_code: full", builder, EncodeResult::invalid_codes, "");
 }
 
 void test_setters() {
   Builder builder = message_with(Severity::routine, "T05");
   char tail[mecp::freetext_capacity + 6] = {};
-  check(builder.set_tail("help"), "setters: tail", "result");
+  builder.set_tail("help");
   check_encode_result("setters: tail", builder, EncodeResult::encoded, "MECP/3/T05 help");
 #if DECODES(MECP_THROUGH_REFERENCE)
-  check(builder.set_language("en") && builder.set_reference("hut"), "setters: two more", "result");
-  check(builder.set_language("de-at"), "setters: replace a field", "result");
+  builder.set_language("en");
+  builder.set_reference("hut");
+  builder.set_language("de-at");
   check_encode_result("setters: replacing one field keeps the others", builder, EncodeResult::encoded,
                       "MECP/3/T05 @de-at #hut help");
-  check(builder.set_language(""), "setters: clear a field", "result");
+  builder.set_language("");
   check_encode_result("setters: clear a field", builder, EncodeResult::encoded, "MECP/3/T05 #hut help");
-  /* With "de-at" still stored, a full tail would no longer fit beside "hut". */
-  memset(tail, 'x', mecp::freetext_capacity);
-  check(builder.set_tail(tail), "setters: clearing a field frees its bytes", "result");
+  /* With "de-at" still stored, this tail would no longer fit beside "hut". */
+  memset(tail, 'x', 184);
+  builder.set_tail(tail);
+  char encoded[mecp::max_bytes + 1] = {};
+  check(builder.encode(encoded, sizeof encoded) == EncodeResult::encoded &&
+            strlen(encoded) == mecp::max_bytes,
+        "setters: clearing a field frees its bytes", "result");
   memset(tail, 0, sizeof tail);
-  builder.set_tail("help");
 #endif
   /* Longer than the shared buffer. */
+  builder = message_with(Severity::routine, "T05");
   memset(tail, 'x', mecp::freetext_capacity + 5);
-  check(!builder.set_tail(tail), "setters: one that doesn't fit", "result");
-  check_encode_result("setters: one that doesn't fit leaves the field unchanged", builder,
-                      EncodeResult::encoded,
-#if DECODES(MECP_THROUGH_REFERENCE)
-                      "MECP/3/T05 #hut help");
-#else
-                      "MECP/3/T05 help");
-#endif
-  tail[mecp::freetext_capacity] = '\0';
-  check(builder.set_tail(tail), "setters: a full tail fits", "result");
+  builder.set_tail(tail);
+  check_encode_result("setters: one that doesn't fit", builder, EncodeResult::too_long, "");
+  builder.set_tail("help");
+  check_encode_result("setters: a later setter keeps the failure", builder, EncodeResult::too_long, "");
 }
 
 /* The message is assembled in the caller's buffer before it is put in
@@ -479,8 +499,10 @@ void test_clamping() {
   check(decoded("MECP/1/S01 2147483646pax").pax() == 2147483646, "clamp: just under the bound", "pax");
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
-  check(decoded("MECP/2/R03 99999999999999999999min").duration() == 2147483647, "clamp: minutes", "duration");
-  check(decoded("MECP/2/R03 2147483647h").duration() == 2147483647, "clamp: hours", "duration");
+  check(decoded("MECP/2/R03 99999999999999999999min").duration() == std::chrono::minutes(2147483647),
+        "clamp: minutes", "duration");
+  check(decoded("MECP/2/R03 2147483647h").duration() == std::chrono::minutes(2147483647), "clamp: hours",
+        "duration");
 #endif
 }
 
@@ -494,12 +516,13 @@ void test_truncation() {
   message = decoded(text);
   check(message.code_count() == mecp::code_capacity && message.truncated(), "truncate: codes", "codes");
 #if DECODES(MECP_ALL_CONVENTIONS)
-  check(message.duration() == 45, "truncate: a code past the capacity still scopes", "duration");
+  check(message.duration() == std::chrono::minutes(45), "truncate: a code past the capacity still scopes",
+        "duration");
 #endif
 #if MECP_ENCODER
   {
     char buffer[mecp::max_bytes + 1] = {};
-    check(mecp::encode(Builder(message), buffer, sizeof buffer) == EncodeResult::too_long, "truncate: encode",
+    check(Builder(message).encode(buffer, sizeof buffer) == EncodeResult::too_long, "truncate: encode",
           "result");
   }
 #endif
@@ -536,7 +559,7 @@ void test_invalid_utf8() {
     char buffer[mecp::max_bytes + 1] = {};
     Builder builder = message_with(Severity::routine, "T05");
     builder.set_tail("a\377");
-    check(mecp::encode(builder, buffer, sizeof buffer) == EncodeResult::encoded &&
+    check(builder.encode(buffer, sizeof buffer) == EncodeResult::encoded &&
               strcmp(buffer, "MECP/3/T05 a\357\277\275") == 0,
           "invalid UTF-8: never sent", "message");
   }
@@ -550,14 +573,31 @@ void test_invalid_utf8() {
         "invalid UTF-8: U+FFFD that doesn't fit", "tail");
 }
 
+void test_coordinates() {
+  check(mecp::Latitude(48.652).value == 48652000, "coordinates: degrees", "latitude");
+  check(mecp::Longitude(-20.1305).value == -20130500, "coordinates: negative degrees", "longitude");
+  check(mecp::Latitude(48652000).value == 48652000, "coordinates: int", "latitude");
+  check(mecp::Latitude(48652000L).value == 48652000, "coordinates: long", "latitude");
+  check(mecp::Latitude(48652000LL).value == 48652000, "coordinates: long long", "latitude");
+  check(mecp::Latitude(5000000000LL).value == INT32_MAX, "coordinates: past int32_t", "latitude");
+  check(mecp::Longitude(180.0).value == 180000000 && mecp::Longitude(-180.0).value == -180000000,
+        "coordinates: the limits in degrees", "longitude");
+  check(mecp::Longitude(180.001).value == INT32_MAX, "coordinates: past 180 degrees", "longitude");
+  check(mecp::Latitude(90.0).value == 90000000 && mecp::Latitude(90.001).value == INT32_MAX,
+        "coordinates: latitude's limit is 90 degrees", "latitude");
+  check(mecp::Latitude(1e300).value == INT32_MAX, "coordinates: past int32_t in degrees", "latitude");
+  check(mecp::Longitude(std::numeric_limits<double>::quiet_NaN()).value == INT32_MAX, "coordinates: NaN",
+        "longitude");
+}
+
 void test_helpers() {
   Message message = decoded("MECP/0/B01 B02 B03");
   check(message.is_beacon() && message.is_beacon_ack() && message.is_beacon_cancel(), "helpers", "beacon");
   check(!message.is_drill(), "helpers", "not a drill");
   message = decoded("MECP/0/M01 D02");
   check(message.is_drill() && !message.is_beacon(), "helpers", "D02 is a drill");
-  check(mecp::is_message("MECP/0/M01\r\n", 12), "helpers", "is_message");
-  check(!mecp::is_message("SOS! help", 9), "helpers", "is_message on plain text");
+  check(mecp::is_message("MECP/0/M01\r\n"), "helpers", "is_message");
+  check(!mecp::is_message("SOS! help"), "helpers", "is_message on plain text");
   check(strcmp(mecp::protocol_version, "1.6.1") == 0, "helpers", "version");
 }
 
@@ -583,6 +623,7 @@ int main() {
   test_truncation();
   test_invalid_utf8();
   test_helpers();
+  test_coordinates();
   printf("conventions %d, encoder %d: %zu vectors and the tests they don't reach: %d failures\n",
          MECP_CONVENTIONS, MECP_ENCODER, sizeof vectors / sizeof vectors[0], failures);
   return failures != 0;

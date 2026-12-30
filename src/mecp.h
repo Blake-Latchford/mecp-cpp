@@ -10,6 +10,7 @@
 #define MECP_H
 
 #include <array>
+#include <chrono>
 #include <stddef.h>
 #include <stdint.h>
 #include <type_traits>
@@ -38,7 +39,7 @@
 #error "MECP_CONVENTIONS must be one of MECP_CODES_ONLY to MECP_ALL_CONVENTIONS, spelled as in mecp.h"
 #endif
 
-/* 0 leaves out mecp::encode(), for a build that only receives. */
+/* 0 leaves out mecp::Builder, for a build that only receives. */
 #ifndef MECP_ENCODER
 #define MECP_ENCODER 1
 #endif
@@ -63,24 +64,31 @@ constexpr size_t callsign_max = 12;
 
 enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3 };
 
-/* Builder's position and time arguments, as distinct types so the two
- * halves of either can't be passed in the wrong order. */
-struct Latitude {
-  explicit Latitude(int32_t microdegrees) : value(microdegrees) {}
+/* A position coordinate, at most limit_degrees either side of zero. It takes
+ * microdegrees as an integer or degrees as a double, rounded half away from
+ * zero. An integer outside int32_t, degrees past the limit, or NaN, is
+ * stored as INT32_MAX, which encode() refuses as invalid_gps. There is an
+ * overload for each of int, long and long long because int32_t is int on
+ * some targets and long on others, and either would otherwise be ambiguous
+ * with double. */
+template <int limit_degrees> struct Coordinate {
+  explicit Coordinate(int microdegrees) : value(microdegrees) {}
+  explicit Coordinate(long microdegrees) : Coordinate(static_cast<long long>(microdegrees)) {}
+  explicit Coordinate(long long microdegrees)
+      : value(microdegrees >= INT32_MIN && microdegrees <= INT32_MAX ? static_cast<int32_t>(microdegrees)
+                                                                     : INT32_MAX) {}
+  /* NaN fails both comparisons. */
+  explicit Coordinate(double degrees)
+      : value(degrees >= -limit_degrees && degrees <= limit_degrees
+                  ? static_cast<int32_t>(degrees * 1e6 + (degrees < 0 ? -0.5 : 0.5))
+                  : INT32_MAX) {}
   int32_t value;
 };
-struct Longitude {
-  explicit Longitude(int32_t microdegrees) : value(microdegrees) {}
-  int32_t value;
-};
-struct Hour {
-  explicit Hour(int hour) : value(hour) {}
-  int value;
-};
-struct Minute {
-  explicit Minute(int minute) : value(minute) {}
-  int value;
-};
+
+/* Builder's position arguments, as distinct types so the two can't be
+ * passed in the wrong order. */
+using Latitude = Coordinate<90>;
+using Longitude = Coordinate<180>;
 
 #if MECP_ENCODER
 enum class EncodeResult : uint8_t {
@@ -108,16 +116,29 @@ class MessageWriter;
 class Builder;
 #endif
 
+/* A code, e.g. M01: category 'M', number 1. */
+struct Code {
+  char category;
+  uint8_t number;
+};
+
 /* A decoded message: decode() fills it, and a Builder made from it encodes
  * it again. Absent strings are "", absent numbers 0. It holds no pointers,
  * so it copies like any struct. Each convention's getters and storage are
  * left out below its MECP_CONVENTIONS level. */
 class Message {
 public:
+  explicit Message() = default;
+
+  /* Decode `text`, a NUL-terminated string. Returns false, leaving `message`
+   * empty, when it is not an MECP message. Never rejects a message for its
+   * length. */
+  static bool decode(const char *text, Message &message);
+
   Severity severity() const { return severity_; }
   size_t code_count() const { return code_count_; }
-  /* In message order, e.g. "M01"; index below code_count(). */
-  const char *code(size_t index) const { return codes_[index].data(); }
+  /* In message order; index below code_count(). */
+  Code code(size_t index) const { return codes_[index]; }
   bool has_code(const char *wanted) const;
   bool is_drill() const { return has_code("D01") || has_code("D02"); }
   bool is_beacon() const { return has_code("B01"); }
@@ -133,8 +154,8 @@ public:
   const char *tail() const { return string(StringField::tail); }
 
 private:
-  size_t code_count_ = 0;
-  std::array<std::array<char, 4>, code_capacity> codes_ = {};
+  uint8_t code_count_ = 0;
+  std::array<Code, code_capacity> codes_ = {};
   Severity severity_ = Severity::mayday;
   bool truncated_ = false;
 
@@ -160,12 +181,12 @@ private:
 #if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
 public:
   bool has_timestamp() const { return has_timestamp_; }
-  int hour() const { return hour_; }
-  int minute() const { return minute_; }
+  /* The sender's local time of day, as time since midnight. */
+  std::chrono::minutes timestamp() const { return std::chrono::minutes(timestamp_); }
 
 private:
-  int hour_ = 0;
-  int minute_ = 0;
+  /* Minutes. std::chrono::minutes is 64 bits, which would pad Message. */
+  int32_t timestamp_ = 0;
   bool has_timestamp_ = false;
 #endif
 
@@ -198,11 +219,11 @@ private:
 
 #if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
 public:
-  /* Minutes, with R03; clamped at 2147483647. */
-  int32_t duration() const { return duration_; }
+  /* With R03; clamped at 2147483647 minutes. */
+  std::chrono::minutes duration() const { return std::chrono::minutes(duration_); }
 
 private:
-  int32_t duration_ = 0;
+  int32_t duration_ = 0; /* minutes, as timestamp_ */
 #endif
 
 private:
@@ -232,35 +253,33 @@ private:
   char string_buffer_[text_size] = {};
 };
 
-/* Decode `text`. Returns false, leaving `message` empty, when it is not an
- * MECP message. Never rejects a message for its length. */
-bool decode(const char *text, size_t length, Message &message);
-
 #if MECP_ENCODER
 /* The fields of a message to encode. Builder() is an empty message;
- * Builder(message) starts from a decoded one. A setter stores any value:
- * encode() checks them. */
+ * Builder(message) starts from a decoded one. The setters other than
+ * add_code() don't check a value against its encoding pattern; encode()
+ * does. A setter that refuses
+ * its value leaves the field unchanged, and encode() then fails, however
+ * later setters fare. */
 class Builder {
 public:
   Builder() = default;
   explicit Builder(const Message &message) : draft(message) {}
 
   void set_severity(Severity severity) { draft.severity_ = severity; }
-  /* Appends a three-character code. Returns false when the message already
-   * holds code_capacity codes or `code` isn't three characters. */
-  bool add_code(const char *code);
+  /* Appends a code, e.g. "M01". Past code_capacity codes, or with `code`
+   * not [A-Z][0-9]{2}, encode() returns invalid_codes. */
+  void add_code(const char *code);
 
   /* The string setters copy `text`, which must not point into this
-   * Builder. Each returns false, leaving the field unchanged, when the
-   * string fields would not fit in the message together; "" clears one. */
-  bool set_tail(const char *text);
+   * Builder; "" clears a field. When the string fields would not fit in the
+   * message together, encode() returns too_long. */
+  void set_tail(const char *text);
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
-  bool set_app_designator(const char *text);
+  void set_app_designator(const char *text);
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_GPS
-  /* Microdegrees: Latitude(lround(lat * 1e6)). */
   void set_gps(Latitude latitude, Longitude longitude) {
     draft.has_gps_ = true;
     draft.lat_e6_ = latitude.value;
@@ -269,23 +288,23 @@ public:
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
-  void set_timestamp(Hour hour, Minute minute) {
+  /* Time since midnight, below 24h. */
+  void set_timestamp(std::chrono::minutes since_midnight) {
     draft.has_timestamp_ = true;
-    draft.hour_ = hour.value;
-    draft.minute_ = minute.value;
+    draft.timestamp_ = stored_minutes(since_midnight);
   }
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
-  bool set_language(const char *text);
+  void set_language(const char *text);
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
-  bool set_callsign(const char *text);
+  void set_callsign(const char *text);
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
-  bool set_reference(const char *text);
+  void set_reference(const char *text);
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_PAX
@@ -294,30 +313,38 @@ public:
 #endif
 
 #if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
-  /* Minutes; 0 leaves the duration out. */
-  void set_duration(int32_t minutes) { draft.duration_ = minutes; }
+  /* Zero leaves the duration out. */
+  void set_duration(std::chrono::minutes duration) { draft.duration_ = stored_minutes(duration); }
 #endif
+
+  /* Write the §6.6 canonical form of the built message to `buffer`: codes in
+   * ascending order, then the conventions in §6.1 rule 5 order, then the
+   * tail. A convention written in the tail is encoded as that convention.
+   * Writes at most min(buffer_size - 1, max_bytes) bytes plus a NUL; on
+   * failure `buffer` is "". `buffer` also holds the message as given before
+   * it is put in canonical form, so a message that only fits once its tail's
+   * whitespace is collapsed or its conventions are normalised is refused as
+   * too long. A truncated message is refused as too long. The footprint
+   * report of each release gives its stack use. */
+  EncodeResult encode(char *buffer, size_t buffer_size) const;
 
 private:
-  friend EncodeResult encode(const Builder &builder, char *buffer, size_t buffer_size);
+  void set_string(Message::StringField field, const char *text);
+
+  /* A value outside int32_t is stored as -1, which encode() refuses. */
+  static int32_t stored_minutes(std::chrono::minutes minutes) {
+    return minutes.count() >= INT32_MIN && minutes.count() <= INT32_MAX
+               ? static_cast<int32_t>(minutes.count())
+               : -1;
+  }
 
   Message draft;
+  EncodeResult failure = EncodeResult::encoded;
 };
-
-/* Write the §6.6 canonical form of the built message to `buffer`: codes in
- * ascending order, then the conventions in §6.1 rule 5 order, then the
- * tail. A convention written in the tail is encoded as that convention.
- * Writes at most min(buffer_size - 1, max_bytes) bytes plus a NUL; on
- * failure `buffer` is "". `buffer` also holds the message as given before
- * it is put in canonical form, so a message that only fits once its tail's
- * whitespace is collapsed or its conventions are normalised is refused as
- * too long. A truncated message is refused as too long. The footprint
- * report of each release gives its stack use. */
-EncodeResult encode(const Builder &builder, char *buffer, size_t buffer_size);
 #endif
 
-/* Whether decode() would return true, without a Message. */
-bool is_message(const char *text, size_t length);
+/* Whether Message::decode() would return true, without a Message. */
+bool is_message(const char *text);
 
 } // namespace mecp
 

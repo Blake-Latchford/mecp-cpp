@@ -9,6 +9,7 @@
  */
 #include "mecp.h"
 
+#include <bitset>
 #include <string.h>
 
 #define DECODES(level) (MECP_CONVENTIONS >= (level))
@@ -168,6 +169,18 @@ bool is_code(const char *text, const char *end) {
   return end - text >= 3 && is_upper(text[0]) && is_digit(text[1]) && is_digit(text[2]);
 }
 
+/* `text` starts with a code. */
+Code to_code(const char *text) {
+  return { text[0], static_cast<uint8_t>((text[1] - '0') * 10 + (text[2] - '0')) };
+}
+
+/* Whether `text` is exactly one code, stored in `code`. */
+bool parse_code(const char *text, Code &code) {
+  if (strlen(text) != 3 || !is_code(text, text + 3)) return false;
+  code = to_code(text);
+  return true;
+}
+
 const char *skip_whitespace(const char *text, const char *end) {
   uint32_t codepoint = 0;
   size_t length = 0;
@@ -259,7 +272,7 @@ struct Freetext {
   const char *text = nullptr;
   size_t length = 0;
   bool ends_text = false; /* false: the freetext was cut, so its end is not `$` */
-  bool claimed[freetext_capacity] = {};
+  std::bitset<freetext_capacity> claimed{};
 };
 
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
@@ -730,7 +743,7 @@ bool duration_valid(const Freetext &freetext, const Match &match, int kind) {
 
 /* Patterns 1-4: first by position, ties to list order. The bare number only
  * when none of them matches. */
-bool decode_duration(Freetext &freetext, int32_t &minutes_out) {
+bool decode_duration(Freetext &freetext, int32_t &minutes) {
   Match best = {};
   Match match = {};
   int best_kind = -1;
@@ -744,7 +757,7 @@ bool decode_duration(Freetext &freetext, int32_t &minutes_out) {
   }
   if (best_kind < 0) return false;
   claim(freetext, best);
-  minutes_out = duration_minutes(freetext, best, best_kind);
+  minutes = duration_minutes(freetext, best, best_kind);
   return true;
 }
 
@@ -778,9 +791,16 @@ char keep_character(char character) {
 }
 
 #endif
+#if MECP_ENCODER
+bool code_after(Code left, Code right) {
+  return left.category != right.category ? left.category > right.category : left.number > right.number;
+}
+
+#endif
 } // namespace
 
-/* Writes the fields of a Message: decoding, and Builder's string setters. */
+/* Writes the fields of a Message: decoding, Builder's setters, and the
+ * encoder's code order. */
 class MessageWriter {
 public:
   using Field = Message::StringField;
@@ -802,7 +822,7 @@ public:
         message.truncated_ = true;
         continue;
       }
-      memcpy(message.codes_[message.code_count_++].data(), code, 3);
+      message.codes_[message.code_count_++] = to_code(code);
     }
     if (envelope.freetext) {
       Freetext freetext = {};
@@ -821,9 +841,20 @@ public:
   }
 
 #if MECP_ENCODER
+  static void sort_codes(Message &message) {
+    for (size_t index = 1; index < message.code_count_; index++) {
+      Code code = message.codes_[index];
+      size_t slot = index;
+      for (; slot > 0 && code_after(message.codes_[slot - 1], code); slot--)
+        message.codes_[slot] = message.codes_[slot - 1];
+      message.codes_[slot] = code;
+    }
+  }
+
   static bool add_code(Message &message, const char *code) {
-    if (message.code_count_ == code_capacity || strlen(code) != 3) return false;
-    memcpy(message.codes_[message.code_count_++].data(), code, 3);
+    if (message.code_count_ == code_capacity || !parse_code(code, message.codes_[message.code_count_]))
+      return false;
+    message.code_count_++;
     return true;
   }
 
@@ -975,8 +1006,8 @@ private:
 #if DECODES(MECP_THROUGH_TIMESTAMP)
     if (decode_convention(freetext, timestamp_pattern, nullptr, match)) {
       message.has_timestamp_ = true;
-      message.hour_ = clamp_digits(freetext.text + match.group[0].start, freetext.text + match.group[0].end);
-      message.minute_ =
+      message.timestamp_ =
+          60 * clamp_digits(freetext.text + match.group[0].start, freetext.text + match.group[0].end) +
           clamp_digits(freetext.text + match.group[1].start, freetext.text + match.group[1].end);
     }
 #endif
@@ -1005,53 +1036,62 @@ private:
   }
 };
 
-bool decode(const char *text, size_t length, Message &message) {
-  return MessageWriter::decode(text, length, message);
+bool Message::decode(const char *text, Message &message) {
+  return MessageWriter::decode(text, strlen(text), message);
 }
 
 bool Message::has_code(const char *wanted) const {
+  Code code = {};
+  if (!parse_code(wanted, code)) return false;
   for (size_t index = 0; index < code_count_; index++)
-    if (strcmp(codes_[index].data(), wanted) == 0) return true;
+    if (codes_[index].category == code.category && codes_[index].number == code.number) return true;
   return false;
 }
 
 #if MECP_ENCODER
-bool Builder::add_code(const char *code) {
-  return MessageWriter::add_code(draft, code);
+void Builder::add_code(const char *code) {
+  if (!MessageWriter::add_code(draft, code) && failure == EncodeResult::encoded)
+    failure = EncodeResult::invalid_codes;
 }
 
-bool Builder::set_tail(const char *text) {
-  return MessageWriter::set(draft, Message::StringField::tail, text);
+/* The string fields don't fit together only in a message over max_bytes. */
+void Builder::set_string(Message::StringField field, const char *text) {
+  if (!MessageWriter::set(draft, field, text) && failure == EncodeResult::encoded)
+    failure = EncodeResult::too_long;
+}
+
+void Builder::set_tail(const char *text) {
+  set_string(Message::StringField::tail, text);
 }
 
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
-bool Builder::set_app_designator(const char *text) {
-  return MessageWriter::set(draft, Message::StringField::app_designator, text);
+void Builder::set_app_designator(const char *text) {
+  set_string(Message::StringField::app_designator, text);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_LANGUAGE)
-bool Builder::set_language(const char *text) {
-  return MessageWriter::set(draft, Message::StringField::language, text);
+void Builder::set_language(const char *text) {
+  set_string(Message::StringField::language, text);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_CALLSIGN)
-bool Builder::set_callsign(const char *text) {
-  return MessageWriter::set(draft, Message::StringField::callsign, text);
+void Builder::set_callsign(const char *text) {
+  set_string(Message::StringField::callsign, text);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_REFERENCE)
-bool Builder::set_reference(const char *text) {
-  return MessageWriter::set(draft, Message::StringField::reference, text);
+void Builder::set_reference(const char *text) {
+  set_string(Message::StringField::reference, text);
 }
 #endif
 #endif
 
-bool is_message(const char *text, size_t length) {
+bool is_message(const char *text) {
   Envelope envelope = {};
-  return parse_envelope(text, length, envelope);
+  return parse_envelope(text, strlen(text), envelope);
 }
 
 #if MECP_ENCODER
@@ -1188,8 +1228,8 @@ bool reference_encodes(const char *text, size_t length) {
 #endif
 
 #if DECODES(MECP_ALL_CONVENTIONS)
-void put_duration(Writer &writer, int32_t minutes_value) {
-  uint32_t value = static_cast<uint32_t>(minutes_value);
+void put_duration(Writer &writer, std::chrono::minutes duration) {
+  uint32_t value = static_cast<uint32_t>(duration.count());
   if (value % 1440 == 0) {
     writer.put_number(value / 1440);
     writer.put("d", 1);
@@ -1208,10 +1248,7 @@ void put_duration(Writer &writer, int32_t minutes_value) {
 #endif
 
 bool codes_encode(const Message &message) {
-  if (message.code_count() < 1 || message.code_count() > code_capacity) return false;
-  for (size_t index = 0; index < message.code_count(); index++)
-    if (!is_code(message.code(index), message.code(index) + 3)) return false;
-  return true;
+  return message.code_count() >= 1 && message.code_count() <= code_capacity;
 }
 
 /* The first field, in canonical order, outside its encoding pattern (§6.1). */
@@ -1230,7 +1267,7 @@ EncodeResult check_fields(const Message &message) {
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
   if (message.has_timestamp() &&
-      (message.hour() < 0 || message.hour() > 23 || message.minute() < 0 || message.minute() > 59))
+      (message.timestamp() < std::chrono::minutes::zero() || message.timestamp() >= std::chrono::hours(24)))
     return EncodeResult::invalid_timestamp;
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
@@ -1246,13 +1283,15 @@ EncodeResult check_fields(const Message &message) {
   if (message.pax() < 0) return EncodeResult::invalid_pax;
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
-  if (message.duration() < 0) return EncodeResult::invalid_duration;
+  if (message.duration() < std::chrono::minutes::zero()) return EncodeResult::invalid_duration;
 #endif
   return EncodeResult::encoded;
 }
 
-int compare_codes(const char *left, const char *right) {
-  return memcmp(left, right, 3);
+void put_code(Writer &writer, Code code) {
+  const char text[3] = { code.category, static_cast<char>('0' + code.number / 10),
+                         static_cast<char>('0' + code.number % 10) };
+  writer.put(text, 3);
 }
 
 /* Writes a string field with its prefix, when it is set. */
@@ -1262,24 +1301,18 @@ void put_field(Writer &writer, const char *prefix, const char *field) {
   writer.put(field);
 }
 
-/* The message in canonical order, checked against the encoding patterns. */
+/* The message with its conventions in canonical order and its codes in
+ * stored order, checked against the encoding patterns. */
 EncodeResult assemble(const Message &message, Writer &writer) {
-  size_t order[code_capacity] = {};
   EncodeResult checked = check_fields(message);
 
   if (checked != EncodeResult::encoded) return checked;
-  for (size_t index = 0; index < message.code_count(); index++) {
-    size_t slot = index;
-    for (; slot > 0 && compare_codes(message.code(order[slot - 1]), message.code(index)) > 0; slot--)
-      order[slot] = order[slot - 1];
-    order[slot] = index;
-  }
   writer.put("MECP/", 5);
   writer.put_number(static_cast<uint32_t>(message.severity()));
   writer.put("/", 1);
   for (size_t index = 0; index < message.code_count(); index++) {
     if (index) writer.put(" ", 1);
-    writer.put(message.code(order[index]), 3);
+    put_code(writer, message.code(index));
   }
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
   put_field(writer, " ", message.app_designator());
@@ -1295,8 +1328,9 @@ EncodeResult assemble(const Message &message, Writer &writer) {
 #if DECODES(MECP_THROUGH_TIMESTAMP)
   if (message.has_timestamp()) {
     writer.put(" @", 2);
-    put_two_digits(writer, message.hour());
-    put_two_digits(writer, message.minute());
+    put_two_digits(writer, static_cast<int>(
+                               std::chrono::duration_cast<std::chrono::hours>(message.timestamp()).count()));
+    put_two_digits(writer, static_cast<int>((message.timestamp() % std::chrono::hours(1)).count()));
   }
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
@@ -1316,7 +1350,7 @@ EncodeResult assemble(const Message &message, Writer &writer) {
   }
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
-  if (message.duration()) {
+  if (message.duration() != std::chrono::minutes::zero()) {
     writer.put(" ", 1);
     put_duration(writer, message.duration());
   }
@@ -1352,8 +1386,7 @@ EncodeResult check_decoded(const Message &given, const Message &decoded) {
     return EncodeResult::invalid_gps;
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
-  if (given.has_timestamp() &&
-      (!decoded.has_timestamp() || given.hour() != decoded.hour() || given.minute() != decoded.minute()))
+  if (given.has_timestamp() && (!decoded.has_timestamp() || given.timestamp() != decoded.timestamp()))
     return EncodeResult::invalid_timestamp;
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
@@ -1369,21 +1402,23 @@ EncodeResult check_decoded(const Message &given, const Message &decoded) {
   if (given.pax() && given.pax() != decoded.pax()) return EncodeResult::invalid_pax;
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
-  if (given.duration() && given.duration() != decoded.duration()) return EncodeResult::invalid_duration;
+  if (given.duration() != std::chrono::minutes::zero() && given.duration() != decoded.duration())
+    return EncodeResult::invalid_duration;
 #endif
   return EncodeResult::encoded;
 }
 
 EncodeResult assemble_canonical(const Message &message, Writer &out) {
-  Message decoded = {};
+  Message decoded;
   EncodeResult result = assemble(message, out);
   if (result != EncodeResult::encoded) return result;
   /* check_fields() admitted the severity and codes, so the envelope
    * decodes; were it not to, the codes would be to blame. */
-  if (!decode(out.text(), out.length(), decoded)) return EncodeResult::invalid_codes;
+  if (!MessageWriter::decode(out.text(), out.length(), decoded)) return EncodeResult::invalid_codes;
   result = check_decoded(message, decoded);
   if (result != EncodeResult::encoded) return result;
   if (decoded.truncated()) return EncodeResult::too_long;
+  MessageWriter::sort_codes(decoded);
   out.restart();
   return assemble(decoded, out);
 }
@@ -1391,14 +1426,18 @@ EncodeResult assemble_canonical(const Message &message, Writer &out) {
 } // namespace
 
 /* Assembles the message in `buffer`, decodes that, refuses a field that
- * doesn't decode as given, then assembles the decoded message over it: a
- * convention written in the tail is then encoded as that convention. */
-EncodeResult encode(const Builder &builder, char *buffer, size_t buffer_size) {
+ * doesn't decode as given, then sorts the decoded message's codes and
+ * assembles it over the buffer: a convention written in the tail is then
+ * encoded as that convention. */
+EncodeResult Builder::encode(char *buffer, size_t buffer_size) const {
   EncodeResult result = EncodeResult::too_long;
 
   if (buffer_size == 0) return EncodeResult::too_long;
   Writer out(buffer, buffer_size - 1 < max_bytes ? buffer_size - 1 : max_bytes);
-  if (!builder.draft.truncated()) result = assemble_canonical(builder.draft, out);
+  if (failure != EncodeResult::encoded)
+    result = failure;
+  else if (!draft.truncated())
+    result = assemble_canonical(draft, out);
   buffer[result == EncodeResult::encoded ? out.length() : 0] = '\0';
   return result;
 }

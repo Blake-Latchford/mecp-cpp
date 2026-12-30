@@ -26,7 +26,7 @@ lib_deps = https://github.com/Blake-Latchford/mecp-cpp.git#<commit>
 #include <mecp.h>
 
 mecp::Message message;
-if (mecp::decode(text, length, message)) {
+if (mecp::Message::decode(text, message)) {
   message.severity(); // mecp::Severity::mayday
   message.pax();      // 2
   message.lat_e6();   // 48652000
@@ -36,18 +36,20 @@ if (mecp::decode(text, length, message)) {
 mecp::Builder reply;
 reply.set_severity(mecp::Severity::routine);
 reply.add_code("R03");
-reply.set_duration(45);
-char wire[mecp::max_bytes + 1] = {};
-if (mecp::encode(reply, wire, sizeof wire) == mecp::EncodeResult::encoded) {
+reply.set_duration(std::chrono::minutes(45));
+char wire[mecp::max_bytes + 1];
+if (reply.encode(wire, sizeof wire) == mecp::EncodeResult::encoded) {
   // wire is "MECP/3/R03 45min"
 }
 ```
 
-`mecp::decode` fills a read-only `mecp::Message` and returns false for text that isn't an MECP message. `mecp::is_message` answers the same question without a `Message`. Absent fields are `""`, `0` or `has_gps()`/`has_timestamp()` false.
+`mecp::Message::decode` takes a NUL-terminated string, fills a read-only `mecp::Message`, and returns false for text that isn't an MECP message. `mecp::is_message` answers the same question without a `Message`. Absent fields are `""`, `0` or `has_gps()`/`has_timestamp()` false.
 
-`mecp::encode` takes a `mecp::Builder`, which has a setter for each field; `mecp::Builder(message)` starts from a decoded message, to send it on. The string fields share one buffer, so a string setter returns false, leaving the field unchanged, when the strings wouldn't fit together; a decoded message always fits. The other setters store any value, and `encode` checks them.
+`mecp::Builder` has a setter for each field and an `encode` method; `mecp::Builder(message)` starts from a decoded message, to send it on. The setters other than `add_code` don't check a value against its encoding pattern; `encode` does. A setter that refuses its value leaves the field unchanged, and `encode` then fails whatever later setters do: `add_code` past 48 codes or with a code that isn't `[A-Z][0-9]{2}` is `invalid_codes`, and string fields that don't fit together in the message's shared buffer are `too_long`. A decoded message always fits.
 
-`mecp::encode` writes the §6.6 canonical form: codes in ascending order, then the conventions, then the tail. Instead of writing a message it can't send, it returns `too_long`, `forbidden_character`, or `invalid_` and the first field, in canonical order, outside its encoding pattern or that wouldn't decode as given (`invalid_severity`, `invalid_codes`, `invalid_app_designator` through `invalid_duration`); an app designator without a `U` code is `invalid_app_designator`, a duration without `R03` is `invalid_duration`. It assembles the message as given in your buffer before putting it in canonical form, so the message must fit as given: a tail that only fits once its whitespace runs are collapsed is refused as too long. A position is set with `set_gps(mecp::Latitude(lat_e6), mecp::Longitude(lon_e6))`, in microdegrees: `lround(lat * 1e6)`; a time with `set_timestamp(mecp::Hour(14), mecp::Minute(30))`. The argument types keep the two halves of each from being swapped.
+`encode` takes a buffer and its size, and writes the §6.6 canonical form: codes in ascending order, then the conventions, then the tail. Instead of writing a message it can't send, it returns `too_long`, `forbidden_character`, or `invalid_` and the first field, in canonical order, outside its encoding pattern or that wouldn't decode as given (`invalid_severity`, `invalid_codes`, `invalid_app_designator` through `invalid_duration`); an app designator without a `U` code is `invalid_app_designator`, a duration without `R03` is `invalid_duration`. It assembles the message as given in your buffer before putting it in canonical form, so the message must fit as given: a tail that only fits once its whitespace runs are collapsed is refused as too long. A position is set with `set_gps(mecp::Latitude(48.652), mecp::Longitude(20.1305))`, in degrees as a `double`, or in microdegrees as an integer: `mecp::Latitude(48652000)`. The argument types keep the two from being swapped. The timestamp and duration are `std::chrono::minutes`: `set_timestamp(std::chrono::hours(14) + std::chrono::minutes(30))` is 14:30, the time since midnight.
+
+Size the buffer to what your transport carries, plus the NUL, so that `encode` refuses a message the transport can't send as `too_long`. `mecp::max_bytes + 1` holds any message. MeshCore carries at most `MAX_TEXT_LEN` (160) bytes in a direct message and refuses a longer one; a channel message carries `MAX_TEXT_LEN` less the `<sender name>: ` prefix it adds, and MeshCore silently cuts off the rest.
 
 See [examples/main.cpp](examples/main.cpp).
 
@@ -56,7 +58,7 @@ See [examples/main.cpp](examples/main.cpp).
 | Macro | Default | Value |
 |---|---|---|
 | `MECP_CONVENTIONS` | `MECP_ALL_CONVENTIONS` | the conventions decoded, from the table below |
-| `MECP_ENCODER` | `1` | `0` leaves out `mecp::encode` and `mecp::Builder`, for a build that only receives |
+| `MECP_ENCODER` | `1` | `0` leaves out `mecp::Builder`, for a build that only receives |
 
 Set them for the whole build. The conventions change `mecp::Message`, so every file that includes `mecp.h` must see the same level as the library: nothing catches a mismatch, and the message is then misread.
 
@@ -82,13 +84,13 @@ A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decod
 
 ## Memory
 
-`mecp::Message` is 436 bytes on a 32-bit target, as is a `mecp::Builder`, and holds no pointers, so it copies like any struct. By default it stores 48 codes and 189 bytes of freetext shared by its string fields, enough for any 200-byte message: `MECP/0/M01 ` is the shortest prefix. A longer input still decodes, with `truncated` set; conventions are then read from the stored freetext only.
+`mecp::Message` holds no pointers, so it copies like any struct. By default it stores 48 codes and 189 bytes of freetext shared by its string fields, enough for any 200-byte message: `MECP/0/M01 ` is the shortest prefix. A longer input still decodes, with `truncated` set; conventions are then read from the stored freetext only.
 
-With every convention, on Cortex-M, `mecp::encode` needs about 1.1 KB of stack and `mecp::decode` about 0.6 KB. The library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
+The library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
 
 ## Conformance
 
-`make test` runs the MECP v1.6.1 freetext conformance suite, vendored unchanged in `test/data/upstream/freetext/`: every decoded field, and encoding to each case's canonical form. It runs at every feature level, with and without the encoder: a lower level must decode the same fields, and must round-trip what it encodes. It builds with AddressSanitizer and UndefinedBehaviorSanitizer, as gnu++11, with GCC's warnings strict and treated as errors. `make lint` checks the formatting with clang-format and runs clang-tidy's bug-finding checks (`bugprone`, `cert`, and the Clang static analyzer) and GCC's `-fanalyzer`; it installs pinned clang-tidy and clang-format in `.tools/`. `make fuzz` runs libFuzzer for 60 seconds (`FUZZ_SECONDS`), seeded with the suite's inputs, under both sanitizers: any input through `mecp::decode` and `mecp::encode`, and each canonical form must encode to itself. A release is published only when the suite passes.
+`make test` runs the MECP v1.6.1 freetext conformance suite, vendored unchanged in `test/data/upstream/freetext/`: every decoded field, and encoding to each case's canonical form. It runs at every feature level, with and without the encoder: a lower level must decode the same fields, and must round-trip what it encodes. It builds with AddressSanitizer and UndefinedBehaviorSanitizer, as gnu++11, with GCC's warnings strict and treated as errors. `make lint` checks the formatting with clang-format and runs clang-tidy's bug-finding checks (`bugprone`, `cert`, and the Clang static analyzer) and GCC's `-fanalyzer`; it installs pinned clang-tidy and clang-format in `.tools/`. `make fuzz` runs libFuzzer for 60 seconds (`FUZZ_SECONDS`), seeded with the suite's inputs, under both sanitizers: any input through `mecp::Message::decode` and `mecp::Builder::encode`, and each canonical form must encode to itself. A release is published only when the suite passes.
 
 Person counts and durations are clamped at 2147483647, as [mecp-org/MECP#131](https://github.com/mecp-org/MECP/pull/131) requires; v1.6.1 sets no bound.
 

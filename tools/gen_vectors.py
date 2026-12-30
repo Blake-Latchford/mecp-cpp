@@ -83,7 +83,6 @@ def row(case):
     fields = {
         "title": c_string(case["title"]),
         "input": c_string(case["input"]),
-        "input_length": str(len(case["input"].encode("utf-8"))),
         "code_count": str(len(rest["codes"])),
         "codes": c_string(" ".join(rest["codes"])),
         "raw_code_count": str(code_count),
