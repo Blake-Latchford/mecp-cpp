@@ -2,45 +2,25 @@
  * MECP (Mesh Emergency Communication Protocol) encoder and decoder.
  * https://github.com/mecp-org/MECP
  *
- * C99, usable from C++. No heap, no global state, no stdio. Text is UTF-8,
+ * C++11. No heap, no global state, no stdio, no exceptions. Text is UTF-8,
  * passed as a pointer and a byte length; output strings are NUL-terminated.
  * An invalid UTF-8 sequence decodes as U+FFFD (§6.1 Decoders).
  */
 #ifndef MECP_H
 #define MECP_H
 
-#include <stdbool.h>
+#include <array>
 #include <stddef.h>
 #include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#define MECP_PROTOCOL_VERSION "1.6.1"
-
-/* The most UTF-8 bytes a conforming message may have (§6.1 Wire). */
-#define MECP_MAX_BYTES        200
-
-/* How many codes, and how many bytes of freetext, a decoded message stores.
- * The defaults hold any 200-byte message. A longer input still decodes
- * (§6.1 Decoders), with `truncated` set. Override both at compile time to
- * trade RAM for headroom, each as a plain number: it becomes part of the
- * function names below. */
-#ifndef MECP_CODE_CAPACITY
-#define MECP_CODE_CAPACITY 48
-#endif
-#ifndef MECP_FREETEXT_CAPACITY
-#define MECP_FREETEXT_CAPACITY MECP_MAX_BYTES
-#endif
+#include <type_traits>
 
 /* How many conventions a build decodes, in the §6.1 rule 5 order. §6.1 lets
  * a decoder stop early as long as it applies every convention before the
  * last one it decodes, so each level decodes a prefix of that order and
  * leaves later conventions in the tail. Lower levels leave out code and
- * fields of mecp_message_t, so every file of a build must see the same value,
- * for example -DMECP_CONVENTIONS=MECP_THROUGH_GPS in build_flags. A file that
- * sees another level or capacity than the library fails to link. The levels
+ * fields of mecp::Message, so every file of a build must see the same value,
+ * for example -DMECP_CONVENTIONS=MECP_THROUGH_GPS in build_flags: nothing
+ * catches a file that sees another level than the library. The levels
  * start at 1 because #if reads a misspelled name as 0, which is then refused. */
 #define MECP_CODES_ONLY             1
 #define MECP_THROUGH_APP_DESIGNATOR 2
@@ -58,204 +38,287 @@ extern "C" {
 #error "MECP_CONVENTIONS must be one of MECP_CODES_ONLY to MECP_ALL_CONVENTIONS, spelled as in mecp.h"
 #endif
 
-/* 0 leaves out mecp_encode(), for a build that only receives. */
+/* 0 leaves out mecp::encode(), for a build that only receives. */
 #ifndef MECP_ENCODER
 #define MECP_ENCODER 1
 #endif
 
-/* The functions that take mecp_message_t are linked under names that carry
- * its layout, such as mecp_decode_9conventions_48codes_200freetext, so code
- * built with a different layout than the library can't call them. */
-#define MECP_PASTE_NAME(name, level, code_capacity, freetext_capacity)             \
-  name##_##level##conventions_##code_capacity##codes_##freetext_capacity##freetext
-#define MECP_EXPAND_NAME(name, level, code_capacity, freetext_capacity) \
-  MECP_PASTE_NAME(name, level, code_capacity, freetext_capacity)
-#define MECP_LAYOUT_NAME(name)                                                         \
-  MECP_EXPAND_NAME(name, MECP_CONVENTIONS, MECP_CODE_CAPACITY, MECP_FREETEXT_CAPACITY)
-#define mecp_decode             MECP_LAYOUT_NAME(mecp_decode)
-#define mecp_encode             MECP_LAYOUT_NAME(mecp_encode)
-#define mecp_has_code           MECP_LAYOUT_NAME(mecp_has_code)
-#define mecp_set_app_designator MECP_LAYOUT_NAME(mecp_set_app_designator)
-#define mecp_set_language       MECP_LAYOUT_NAME(mecp_set_language)
-#define mecp_set_callsign       MECP_LAYOUT_NAME(mecp_set_callsign)
-#define mecp_set_reference      MECP_LAYOUT_NAME(mecp_set_reference)
-#define mecp_set_tail           MECP_LAYOUT_NAME(mecp_set_tail)
+namespace mecp {
 
-#define MECP_APP_DESIGNATOR_MAX 32
-#define MECP_CALLSIGN_MAX       12
+constexpr char protocol_version[] = "1.6.1";
 
-typedef enum { MECP_MAYDAY = 0, MECP_URGENT = 1, MECP_SAFETY = 2, MECP_ROUTINE = 3 } mecp_severity_t;
+/* The most UTF-8 bytes a conforming message may have (§6.1 Wire). */
+constexpr size_t max_bytes = 200;
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
-#define MECP_STRING_FIELDS 5
-#elif MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
-#define MECP_STRING_FIELDS 4
-#elif MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
-#define MECP_STRING_FIELDS 3
-#elif MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
-#define MECP_STRING_FIELDS 2
-#else
-#define MECP_STRING_FIELDS 1
+/* A decoded message stores this many codes and bytes of freetext, enough for
+ * any message of max_bytes. A longer input still decodes (§6.1 Decoders),
+ * with `truncated` set. */
+/* After "MECP/0/", codes of 3 bytes, each but the first after a space. */
+constexpr size_t code_capacity = (max_bytes - (sizeof("MECP/0/") - 1) + 1) / 4;
+/* After the shortest prefix of a message with freetext. */
+constexpr size_t freetext_capacity = max_bytes - (sizeof("MECP/0/M01 ") - 1);
+
+constexpr size_t app_designator_max = 32;
+constexpr size_t callsign_max = 12;
+
+enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3 };
+
+/* Builder's position and time arguments, as distinct types so the two
+ * halves of either can't be passed in the wrong order. */
+struct Latitude {
+  explicit Latitude(int32_t microdegrees) : value(microdegrees) {}
+  int32_t value;
+};
+struct Longitude {
+  explicit Longitude(int32_t microdegrees) : value(microdegrees) {}
+  int32_t value;
+};
+struct Hour {
+  explicit Hour(int hour) : value(hour) {}
+  int value;
+};
+struct Minute {
+  explicit Minute(int minute) : value(minute) {}
+  int value;
+};
+
+#if MECP_ENCODER
+enum class EncodeResult : uint8_t {
+  encoded = 0,
+  too_long,            /* over the buffer or max_bytes */
+  forbidden_character, /* a line break, U+FEFF or non-space whitespace */
+  /* A field outside its encoding pattern (§6.1), or one that would not
+   * decode as given: an app designator without a U code, a duration
+   * without R03. The first such field in canonical order is reported. */
+  invalid_severity,
+  invalid_codes, /* none, more than code_capacity, or one not [A-Z][0-9]{2} */
+  invalid_app_designator,
+  invalid_gps,
+  invalid_timestamp,
+  invalid_language,
+  invalid_callsign,
+  invalid_reference,
+  invalid_pax,
+  invalid_duration
+};
 #endif
 
-/* The string fields share one buffer, sized for MECP_FREETEXT_CAPACITY
- * bytes of text, a NUL after each string, and the empty string at offset 0.
- * A decoded message always fits, because its strings come from different
- * parts of the same freetext. */
-#define MECP_TEXT_SIZE (MECP_FREETEXT_CAPACITY + 1 + MECP_STRING_FIELDS)
-#if MECP_TEXT_SIZE <= 255
-typedef uint8_t mecp_text_offset_t;
-#else
-typedef uint16_t mecp_text_offset_t;
+class MessageWriter;
+#if MECP_ENCODER
+class Builder;
 #endif
 
-/* A decoded message, or the fields of one to encode. Absent strings are "",
- * absent numbers 0, so a zeroed struct is an empty message. It holds no
- * pointers, so it copies like any struct. Read and write the string fields
- * with the functions below, not through their offsets. */
-typedef struct {
-  mecp_severity_t severity;
-  size_t code_count;
-  char codes[MECP_CODE_CAPACITY][4]; /* in message order, e.g. "M01" */
+/* A decoded message: decode() fills it, and a Builder made from it encodes
+ * it again. Absent strings are "", absent numbers 0. It holds no pointers,
+ * so it copies like any struct. Each convention's getters and storage are
+ * left out below its MECP_CONVENTIONS level. */
+class Message {
+public:
+  Severity severity() const { return severity_; }
+  size_t code_count() const { return code_count_; }
+  /* In message order, e.g. "M01"; index below code_count(). */
+  const char *code(size_t index) const { return codes_[index].data(); }
+  bool has_code(const char *wanted) const;
+  bool is_drill() const { return has_code("D01") || has_code("D02"); }
+  bool is_beacon() const { return has_code("B01"); }
+  bool is_beacon_ack() const { return has_code("B02"); }
+  bool is_beacon_cancel() const { return has_code("B03"); }
+
+  /* The input had more codes or freetext than this message stores.
+   * Conventions are read from the stored freetext only. */
+  bool truncated() const { return truncated_; }
+
+  /* The freetext no convention claimed, whitespace runs collapsed to one
+   * space and the ends trimmed (§6.6 rule 3). */
+  const char *tail() const { return string(StringField::tail); }
+
+private:
+  size_t code_count_ = 0;
+  std::array<std::array<char, 4>, code_capacity> codes_ = {};
+  Severity severity_ = Severity::mayday;
+  bool truncated_ = false;
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
+public:
+  /* With a U code. */
+  const char *app_designator() const { return string(StringField::app_designator); }
+#endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_GPS
+public:
+  bool has_gps() const { return has_gps_; }
   /* Microdegrees, rounded half away from zero (§6.6). */
-  int32_t lat_e6;
-  int32_t lon_e6;
+  int32_t lat_e6() const { return lat_e6_; }
+  int32_t lon_e6() const { return lon_e6_; }
+
+private:
+  int32_t lat_e6_ = 0;
+  int32_t lon_e6_ = 0;
+  bool has_gps_ = false;
 #endif
+
 #if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
-  int hour;
-  int minute;
+public:
+  bool has_timestamp() const { return has_timestamp_; }
+  int hour() const { return hour_; }
+  int minute() const { return minute_; }
+
+private:
+  int hour_ = 0;
+  int minute_ = 0;
+  bool has_timestamp_ = false;
 #endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
+public:
+  /* Lowercase, e.g. "de-at". */
+  const char *language() const { return string(StringField::language); }
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
+public:
+  /* Uppercase, at most callsign_max bytes. */
+  const char *callsign() const { return string(StringField::callsign); }
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
+public:
+  /* Lowercase, e.g. "base-camp". */
+  const char *reference() const { return string(StringField::reference); }
+#endif
+
 #if MECP_CONVENTIONS >= MECP_THROUGH_PAX
-  int32_t pax; /* clamped at 2147483647 */
+public:
+  /* Clamped at 2147483647. */
+  int32_t pax() const { return pax_; }
+
+private:
+  int32_t pax_ = 0;
 #endif
+
 #if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
-  int32_t duration; /* minutes, with R03; clamped at 2147483647 */
+public:
+  /* Minutes, with R03; clamped at 2147483647. */
+  int32_t duration() const { return duration_; }
+
+private:
+  int32_t duration_ = 0;
 #endif
 
-  /* Decode only: the input had more codes or freetext than this struct
-   * stores. Conventions are read from the stored freetext only. */
-  bool truncated;
-#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
-  bool has_gps;
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
-  bool has_timestamp;
-#endif
-
-#if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
-  mecp_text_offset_t app_designator_offset;
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
-  mecp_text_offset_t language_offset;
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
-  mecp_text_offset_t callsign_offset;
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
-  mecp_text_offset_t reference_offset;
-#endif
-  mecp_text_offset_t tail_offset;
-  mecp_text_offset_t text_used; /* bytes of text after text[0] */
-  char text[MECP_TEXT_SIZE];
-} mecp_message_t;
-
-/* The string fields, each "" when absent. */
-#if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
-/* With a U code. */
-static inline const char *mecp_app_designator(const mecp_message_t *message) {
-  return message->text + message->app_designator_offset;
-}
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
-/* Lowercase, e.g. "de-at". */
-static inline const char *mecp_language(const mecp_message_t *message) {
-  return message->text + message->language_offset;
-}
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
-/* Uppercase, at most MECP_CALLSIGN_MAX bytes. */
-static inline const char *mecp_callsign(const mecp_message_t *message) {
-  return message->text + message->callsign_offset;
-}
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
-/* Lowercase, e.g. "base-camp". */
-static inline const char *mecp_reference(const mecp_message_t *message) {
-  return message->text + message->reference_offset;
-}
-#endif
-/* The freetext no convention claimed, whitespace runs collapsed to one
- * space and the ends trimmed (§6.6 rule 3). */
-static inline const char *mecp_tail(const mecp_message_t *message) {
-  return message->text + message->tail_offset;
-}
-
+private:
+  friend class MessageWriter;
 #if MECP_ENCODER
-/* Set a string field to a copy of `text`, which must not point into
- * `message`. Returns false, leaving the field unchanged, when the strings
- * would not fit in text[] together. */
-#if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
-bool mecp_set_app_designator(mecp_message_t *message, const char *text);
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
-bool mecp_set_language(mecp_message_t *message, const char *text);
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
-bool mecp_set_callsign(mecp_message_t *message, const char *text);
-#endif
-#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
-bool mecp_set_reference(mecp_message_t *message, const char *text);
-#endif
-bool mecp_set_tail(mecp_message_t *message, const char *text);
+  friend class Builder;
 #endif
 
-/* Decode `text`. Returns false, leaving `message` zeroed, when it is not an
+  /* Every string field has a slot at every level, which costs a few bytes
+   * below MECP_THROUGH_REFERENCE. */
+  enum class StringField : uint8_t { tail, app_designator, language, callsign, reference, count };
+  static constexpr size_t string_field_count = static_cast<size_t>(StringField::count);
+
+  /* The string fields share one buffer, sized for freetext_capacity
+   * bytes of text, a NUL after each string, and the empty string at offset
+   * 0. A decoded message always fits, because its strings come from
+   * different parts of the same freetext. */
+  static constexpr size_t text_size = freetext_capacity + 1u + string_field_count;
+  using TextOffset = std::conditional<text_size <= 255, uint8_t, uint16_t>::type;
+
+  const char *string(StringField field) const {
+    return string_buffer_ + string_offsets_[static_cast<size_t>(field)];
+  }
+
+  TextOffset string_offsets_[string_field_count] = {};
+  TextOffset text_used_ = 0; /* bytes of string_buffer_ after string_buffer_[0] */
+  char string_buffer_[text_size] = {};
+};
+
+/* Decode `text`. Returns false, leaving `message` empty, when it is not an
  * MECP message. Never rejects a message for its length. */
-bool mecp_decode(const char *text, size_t length, mecp_message_t *message);
-
-/* Whether mecp_decode() would return true, without the struct. */
-bool mecp_is_message(const char *text, size_t length);
+bool decode(const char *text, size_t length, Message &message);
 
 #if MECP_ENCODER
-typedef enum {
-  MECP_ENCODED = 0,
-  MECP_TOO_LONG,            /* over the buffer or MECP_MAX_BYTES */
-  MECP_FORBIDDEN_CHARACTER, /* a line break, U+FEFF or non-space whitespace */
-  MECP_INVALID_FIELD        /* a bad severity or code, a value outside its
-                             * encoding pattern, or one that would not
-                             * decode as given (a duration without R03) */
-} mecp_encode_result_t;
+/* The fields of a message to encode. Builder() is an empty message;
+ * Builder(message) starts from a decoded one. A setter stores any value:
+ * encode() checks them. */
+class Builder {
+public:
+  Builder() = default;
+  explicit Builder(const Message &message) : draft(message) {}
 
-/* Write the §6.6 canonical form of `message` to `buffer`: codes in ascending
- * order, then the conventions in §6.1 rule 5 order, then the tail. A
- * convention written in the tail is encoded as that convention. Writes at
- * most min(buffer_size - 1, MECP_MAX_BYTES) bytes plus a NUL; on failure
- * `buffer` is "". `buffer` also holds the message as given before it is put
- * in canonical form, so a message that only fits once its tail's
+  void set_severity(Severity severity) { draft.severity_ = severity; }
+  /* Appends a three-character code. Returns false when the message already
+   * holds code_capacity codes or `code` isn't three characters. */
+  bool add_code(const char *code);
+
+  /* The string setters copy `text`, which must not point into this
+   * Builder. Each returns false, leaving the field unchanged, when the
+   * string fields would not fit in the message together; "" clears one. */
+  bool set_tail(const char *text);
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
+  bool set_app_designator(const char *text);
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
+  /* Microdegrees: Latitude(lround(lat * 1e6)). */
+  void set_gps(Latitude latitude, Longitude longitude) {
+    draft.has_gps_ = true;
+    draft.lat_e6_ = latitude.value;
+    draft.lon_e6_ = longitude.value;
+  }
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
+  void set_timestamp(Hour hour, Minute minute) {
+    draft.has_timestamp_ = true;
+    draft.hour_ = hour.value;
+    draft.minute_ = minute.value;
+  }
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
+  bool set_language(const char *text);
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
+  bool set_callsign(const char *text);
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
+  bool set_reference(const char *text);
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_PAX
+  /* 0 leaves the person count out. */
+  void set_pax(int32_t pax) { draft.pax_ = pax; }
+#endif
+
+#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
+  /* Minutes; 0 leaves the duration out. */
+  void set_duration(int32_t minutes) { draft.duration_ = minutes; }
+#endif
+
+private:
+  friend EncodeResult encode(const Builder &builder, char *buffer, size_t buffer_size);
+
+  Message draft;
+};
+
+/* Write the §6.6 canonical form of the built message to `buffer`: codes in
+ * ascending order, then the conventions in §6.1 rule 5 order, then the
+ * tail. A convention written in the tail is encoded as that convention.
+ * Writes at most min(buffer_size - 1, max_bytes) bytes plus a NUL; on
+ * failure `buffer` is "". `buffer` also holds the message as given before
+ * it is put in canonical form, so a message that only fits once its tail's
  * whitespace is collapsed or its conventions are normalised is refused as
- * too long. The footprint report of each release gives its stack use. */
-mecp_encode_result_t mecp_encode(const mecp_message_t *message, char *buffer, size_t buffer_size);
+ * too long. A truncated message is refused as too long. The footprint
+ * report of each release gives its stack use. */
+EncodeResult encode(const Builder &builder, char *buffer, size_t buffer_size);
 #endif
 
-bool mecp_has_code(const mecp_message_t *message, const char *code);
+/* Whether decode() would return true, without a Message. */
+bool is_message(const char *text, size_t length);
 
-static inline bool mecp_is_drill(const mecp_message_t *message) {
-  return mecp_has_code(message, "D01") || mecp_has_code(message, "D02");
-}
-static inline bool mecp_is_beacon(const mecp_message_t *message) {
-  return mecp_has_code(message, "B01");
-}
-static inline bool mecp_is_beacon_ack(const mecp_message_t *message) {
-  return mecp_has_code(message, "B02");
-}
-static inline bool mecp_is_beacon_cancel(const mecp_message_t *message) {
-  return mecp_has_code(message, "B03");
-}
-
-#ifdef __cplusplus
-}
-#endif
+} // namespace mecp
 
 #endif /* MECP_H */

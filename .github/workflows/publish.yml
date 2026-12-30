@@ -24,7 +24,7 @@ jobs:
           grep -qx "version=$version" library.properties
       - name: The header and the vendored suite name one MECP version
         run: |
-          protocol="$(sed -n 's/^#define MECP_PROTOCOL_VERSION "\(.*\)"$/\1/p' src/mecp.h)"
+          protocol="$(sed -n 's/^constexpr char protocol_version\[\] = "\(.*\)";$/\1/p' src/mecp.h)"
           grep -qx "  \"protocolVersion\": \"$protocol\"," test/data/upstream/freetext/manifest.json
       - uses: actions/setup-python@v6
         with:

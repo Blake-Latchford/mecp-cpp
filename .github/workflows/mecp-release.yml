@@ -34,7 +34,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          implemented="v$(sed -n 's/^#define MECP_PROTOCOL_VERSION "\(.*\)"$/\1/p' src/mecp.h)"
+          implemented="v$(sed -n 's/^constexpr char protocol_version\[\] = "\(.*\)";$/\1/p' src/mecp.h)"
           latest="$(gh api repos/mecp-org/MECP/releases/latest --jq .tag_name || true)"
           echo "Implemented $implemented, latest $latest"
           if [ "$implemented" = v ] || [ -z "$latest" ]; then

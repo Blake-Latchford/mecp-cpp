@@ -1,8 +1,8 @@
 # mecp
 
-[![Implements MECP](https://img.shields.io/endpoint?url=https%3A%2F%2Fmecp-org.github.io%2Fmecp-c%2Fmecp.json)](https://github.com/mecp-org/MECP/releases)
+[![Implements MECP](https://img.shields.io/endpoint?url=https%3A%2F%2Fmecp-org.github.io%2Fmecp-cpp%2Fmecp.json)](https://github.com/mecp-org/MECP/releases)
 
-Encoder and decoder for [MECP](https://github.com/mecp-org/MECP) (Mesh Emergency Communication Protocol) v1.6.1 in C99, for firmware. No heap, no stdio, no global state; usable from C++.
+Encoder and decoder for [MECP](https://github.com/mecp-org/MECP) (Mesh Emergency Communication Protocol) v1.6.1 in C++11, for firmware. No heap, no stdio, no global state, no exceptions.
 
 An MECP message is one line of at most 200 UTF-8 bytes: a severity, one or more codes, and optional freetext.
 
@@ -20,37 +20,36 @@ PlatformIO, in `platformio.ini`:
 lib_deps = mecp-org/mecp@0.0.0
 ```
 
-Or copy `src/mecp.h` and `src/mecp.c` into your project.
+Or copy `src/mecp.h` and `src/mecp.cpp` into your project.
 
 ## Use
 
-```c
+```cpp
 #include <mecp.h>
 
-mecp_message_t message = {0};
-if (mecp_decode(text, length, &message)) {
-    message.severity;  /* MECP_MAYDAY */
-    message.pax;       /* 2 */
-    message.lat_e6;    /* 48652000 */
-    mecp_tail(&message); /* "need help" */
+mecp::Message message;
+if (mecp::decode(text, length, message)) {
+  message.severity(); // mecp::Severity::mayday
+  message.pax();      // 2
+  message.lat_e6();   // 48652000
+  message.tail();     // "need help"
 }
 
-mecp_message_t reply = {0};
-reply.severity = MECP_ROUTINE;
-reply.code_count = 1;
-strcpy(reply.codes[0], "R03");
-reply.duration = 45;
-char wire[MECP_MAX_BYTES + 1] = {0};
-if (mecp_encode(&reply, wire, sizeof wire) == MECP_ENCODED) {
-    /* wire is "MECP/3/R03 45min" */
+mecp::Builder reply;
+reply.set_severity(mecp::Severity::routine);
+reply.add_code("R03");
+reply.set_duration(45);
+char wire[mecp::max_bytes + 1] = {};
+if (mecp::encode(reply, wire, sizeof wire) == mecp::EncodeResult::encoded) {
+  // wire is "MECP/3/R03 45min"
 }
 ```
 
-`mecp_decode` returns false for text that isn't an MECP message. `mecp_is_message` answers the same question without the struct. Absent fields are `""`, `0` or `has_gps`/`has_timestamp` false.
+`mecp::decode` fills a read-only `mecp::Message` and returns false for text that isn't an MECP message. `mecp::is_message` answers the same question without a `Message`. Absent fields are `""`, `0` or `has_gps()`/`has_timestamp()` false.
 
-The string fields share one buffer inside `mecp_message_t`, so they are read with `mecp_tail`, `mecp_language`, `mecp_callsign`, `mecp_reference` and `mecp_app_designator`, and set with `mecp_set_tail` and the others. A setter returns false, leaving the field unchanged, when the strings wouldn't fit together; a decoded message always fits.
+`mecp::encode` takes a `mecp::Builder`, which has a setter for each field; `mecp::Builder(message)` starts from a decoded message, to send it on. The string fields share one buffer, so a string setter returns false, leaving the field unchanged, when the strings wouldn't fit together; a decoded message always fits. The other setters store any value, and `encode` checks them.
 
-`mecp_encode` writes the §6.6 canonical form: codes in ascending order, then the conventions, then the tail. It returns `MECP_TOO_LONG`, `MECP_FORBIDDEN_CHARACTER` or `MECP_INVALID_FIELD` instead of writing a message it can't send. It assembles the message as given in your buffer before putting it in canonical form, so the message must fit as given: a tail that only fits once its whitespace runs are collapsed is refused as too long. A position is `lat_e6` and `lon_e6`, in microdegrees: `lround(lat * 1e6)`.
+`mecp::encode` writes the §6.6 canonical form: codes in ascending order, then the conventions, then the tail. Instead of writing a message it can't send, it returns `too_long`, `forbidden_character`, or `invalid_` and the first field, in canonical order, outside its encoding pattern or that wouldn't decode as given (`invalid_severity`, `invalid_codes`, `invalid_app_designator` through `invalid_duration`); an app designator without a `U` code is `invalid_app_designator`, a duration without `R03` is `invalid_duration`. It assembles the message as given in your buffer before putting it in canonical form, so the message must fit as given: a tail that only fits once its whitespace runs are collapsed is refused as too long. A position is set with `set_gps(mecp::Latitude(lat_e6), mecp::Longitude(lon_e6))`, in microdegrees: `lround(lat * 1e6)`; a time with `set_timestamp(mecp::Hour(14), mecp::Minute(30))`. The argument types keep the two halves of each from being swapped.
 
 See [examples/DecodeEncode](examples/DecodeEncode/DecodeEncode.ino).
 
@@ -59,34 +58,30 @@ See [examples/DecodeEncode](examples/DecodeEncode/DecodeEncode.ino).
 | Macro | Default | Value |
 |---|---|---|
 | `MECP_CONVENTIONS` | `MECP_ALL_CONVENTIONS` | the conventions decoded, from the table below |
-| `MECP_ENCODER` | `1` | `0` leaves out `mecp_encode`, for a build that only receives |
-| `MECP_CODE_CAPACITY` | `48` | the most codes a decoded message stores, as a plain number |
-| `MECP_FREETEXT_CAPACITY` | `200` | the most freetext bytes a decoded message stores, as a plain number |
+| `MECP_ENCODER` | `1` | `0` leaves out `mecp::encode` and `mecp::Builder`, for a build that only receives |
 
-Set them for the whole build. The conventions and capacities change `mecp_message_t`, so a file that sees different values than the library fails to link, with an undefined reference such as `mecp_decode_3conventions_48codes_200freetext`:
+Set them for the whole build. The conventions change `mecp::Message`, so every file that includes `mecp.h` must see the same level as the library: nothing catches a mismatch, and the message is then misread.
 
 ```ini
-build_flags = -DMECP_CONVENTIONS=MECP_THROUGH_GPS -DMECP_ENCODER=0 -DMECP_FREETEXT_CAPACITY=120
+build_flags = -DMECP_CONVENTIONS=MECP_THROUGH_GPS -DMECP_ENCODER=0
 ```
 
-That is PlatformIO's `platformio.ini`. Arduino compiles the library apart from the sketch, so a `#define` before `#include <mecp.h>` doesn't reach it and fails to link. Give each flag to both the C and the C++ compiler instead. With arduino-cli:
+That is PlatformIO's `platformio.ini`. Arduino compiles the library apart from the sketch, so a `#define` before `#include <mecp.h>` reaches the sketch but not the library. Give each flag to the C++ compiler instead. With arduino-cli:
 
 ```sh
 arduino-cli compile --fqbn <board> \
-  --build-property "compiler.c.extra_flags=-DMECP_FREETEXT_CAPACITY=120" \
-  --build-property "compiler.cpp.extra_flags=-DMECP_FREETEXT_CAPACITY=120"
+  --build-property "compiler.cpp.extra_flags=-DMECP_CONVENTIONS=MECP_THROUGH_GPS"
 ```
 
-The Arduino IDE has no build flags. Put the same two properties in a `platform.local.txt` next to the board core's `platform.txt`, where they apply to every sketch built for that core until the core is updated:
+The Arduino IDE has no build flags. Put the same property in a `platform.local.txt` next to the board core's `platform.txt`, where it applies to every sketch built for that core until the core is updated:
 
 ```ini
-compiler.c.extra_flags=-DMECP_FREETEXT_CAPACITY=120
-compiler.cpp.extra_flags=-DMECP_FREETEXT_CAPACITY=120
+compiler.cpp.extra_flags=-DMECP_CONVENTIONS=MECP_THROUGH_GPS
 ```
 
 Or change the defaults in the library's `src/mecp.h`, which updating the library undoes.
 
-A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decodes a prefix of the §6.1 decode order, which the spec allows as long as every earlier convention is applied; later conventions stay in the tail. Each level also drops the fields it doesn't decode from `mecp_message_t`.
+A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decodes a prefix of the §6.1 decode order, which the spec allows as long as every earlier convention is applied; later conventions stay in the tail. Each level also drops the fields it doesn't decode from `mecp::Message` and `mecp::Builder`.
 
 | `MECP_CONVENTIONS` | Decodes |
 |---|---|
@@ -102,13 +97,13 @@ A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decod
 
 ## Memory
 
-`mecp_message_t` is 440 bytes on a 32-bit target and holds no pointers, so it copies like any struct. By default it stores 48 codes and 200 bytes of text shared by its string fields, enough for any 200-byte message. A longer input still decodes, with `truncated` set; conventions are then read from the stored freetext only. To trade RAM for headroom, lower `MECP_CODE_CAPACITY` and `MECP_FREETEXT_CAPACITY` (see [Build options](#build-options)).
+`mecp::Message` is 436 bytes on a 32-bit target, as is a `mecp::Builder`, and holds no pointers, so it copies like any struct. By default it stores 48 codes and 189 bytes of freetext shared by its string fields, enough for any 200-byte message: `MECP/0/M01 ` is the shortest prefix. A longer input still decodes, with `truncated` set; conventions are then read from the stored freetext only.
 
-With every convention, on Cortex-M, `mecp_encode` needs about 1.1 KB of stack and `mecp_decode` about 0.65 KB. Under PlatformIO the library builds with `-Os` whatever the framework's optimisation level; the Arduino IDE has no per-library flags, so there it takes the framework's. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp_message_t)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
+With every convention, on Cortex-M, `mecp::encode` needs about 1.1 KB of stack and `mecp::decode` about 0.6 KB. Under PlatformIO the library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting; the Arduino IDE has no per-library flags, so there it takes the framework's, gnu++11 or later. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
 
 ## Conformance
 
-`make test` runs the MECP v1.6.1 freetext conformance suite, vendored unchanged in `test/data/upstream/freetext/`: every decoded field, and encoding to each case's canonical form. It runs at every feature level, with and without the encoder: a lower level must decode the same fields, and must round-trip what it encodes. It builds with AddressSanitizer and UndefinedBehaviorSanitizer, as gnu99 and as gnu++11, with GCC's warnings strict and treated as errors. `make lint` checks the formatting with clang-format and runs clang-tidy's bug-finding checks (`bugprone`, `cert`, and the Clang static analyzer) and GCC's `-fanalyzer`; it installs pinned clang-tidy and clang-format in `.tools/`. `make fuzz` runs libFuzzer for 60 seconds (`FUZZ_SECONDS`), seeded with the suite's inputs, under both sanitizers: any input through `mecp_decode` and `mecp_encode`, and each canonical form must encode to itself. A release is published only when the suite passes.
+`make test` runs the MECP v1.6.1 freetext conformance suite, vendored unchanged in `test/data/upstream/freetext/`: every decoded field, and encoding to each case's canonical form. It runs at every feature level, with and without the encoder: a lower level must decode the same fields, and must round-trip what it encodes. It builds with AddressSanitizer and UndefinedBehaviorSanitizer, as gnu++11, with GCC's warnings strict and treated as errors. `make lint` checks the formatting with clang-format and runs clang-tidy's bug-finding checks (`bugprone`, `cert`, and the Clang static analyzer) and GCC's `-fanalyzer`; it installs pinned clang-tidy and clang-format in `.tools/`. `make fuzz` runs libFuzzer for 60 seconds (`FUZZ_SECONDS`), seeded with the suite's inputs, under both sanitizers: any input through `mecp::decode` and `mecp::encode`, and each canonical form must encode to itself. A release is published only when the suite passes.
 
 Person counts and durations are clamped at 2147483647, as [mecp-org/MECP#131](https://github.com/mecp-org/MECP/pull/131) requires; v1.6.1 sets no bound.
 

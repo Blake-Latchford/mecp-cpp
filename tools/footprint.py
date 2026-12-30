@@ -4,10 +4,11 @@
 Usage: footprint.py <pio build dir> <output prefix>
 
 Writes <output prefix>.json and <output prefix>.md. Flash and static RAM come
-from each board's mecp.c object, as its framework compiled it. Worst-case
+from each board's mecp.cpp object, as its framework compiled it. Worst-case
 stack comes from GCC's call graph (-fcallgraph-info, GCC 10 or later), so it
 is measured with the RP2040 toolchain's GCC for each Cortex-M core rather
-than with each board's own compiler.
+than with each board's own compiler, without exceptions or RTTI, which the
+library doesn't use.
 """
 
 import configparser
@@ -20,12 +21,12 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ENTRY_POINTS = ["mecp_decode", "mecp_encode", "mecp_is_message"]
-LAYOUT_SUFFIX = re.compile(r"_\d+conventions_\d+codes_\d+freetext\Z")
+ENTRY_POINTS = ["decode", "encode", "is_message"]
+ENTRY_POINT = re.compile(r"mecp::(\w+)\(")
 LEVELS = ["MECP_CODES_ONLY", "MECP_THROUGH_APP_DESIGNATOR", "MECP_THROUGH_GPS", "MECP_THROUGH_TIMESTAMP",
           "MECP_THROUGH_LANGUAGE", "MECP_THROUGH_CALLSIGN", "MECP_THROUGH_REFERENCE", "MECP_THROUGH_PAX",
           "MECP_ALL_CONVENTIONS"]
-CORTEX_M4 = ["-mcpu=cortex-m4", "-mthumb", "-Os"]
+CORTEX_M4 = ["-mcpu=cortex-m4", "-mthumb", "-Os", "-fno-exceptions", "-fno-rtti"]
 CI_NODE = re.compile(r'node: \{ title: "([^"]+)" label: "[^"]*\\n[^"]*\\n(\d+) bytes')
 CI_EDGE = re.compile(r'edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"')
 ARM_CALLS = {"R_ARM_CALL", "R_ARM_JUMP24", "R_ARM_THM_CALL", "R_ARM_THM_JUMP24"}
@@ -64,9 +65,9 @@ def compiler_of(object_path):
 def board_sizes(build_dir):
     sizes = {}
     for environment, board in boards().items():
-        objects = list((build_dir / ".pio" / "build" / environment).glob("**/mecp.c.o"))
+        objects = list((build_dir / ".pio" / "build" / environment).glob("**/mecp.cpp.o"))
         if len(objects) != 1:
-            sys.exit(f"{environment}: expected one mecp.c.o, found {len(objects)}")
+            sys.exit(f"{environment}: expected one mecp.cpp.o, found {len(objects)}")
         text, data, bss = (int(field) for field in run("size", str(objects[0])).splitlines()[1].split()[:3])
         sizes[environment] = {"board": board, "compiler": compiler_of(objects[0]),
                               "flash": text + data, "ram": data + bss}
@@ -99,24 +100,28 @@ def deepest_stack(call_graph, pointer_targets):
         return frames[function] + max((depth(target, chain) for target in targets if target not in chain),
                                       default=0)
 
-    linked_names = {LAYOUT_SUFFIX.sub("", name): name for name in frames}
+    linked_names = {}
+    for name, readable in zip(frames, run("c++filt", *frames).splitlines()):
+        found = ENTRY_POINT.match(readable)
+        if found and found.group(1) in ENTRY_POINTS:
+            linked_names[found.group(1)] = name
     return {function: depth(linked_names[function]) for function in ENTRY_POINTS if function in linked_names}
 
 
 def core_sizes(compiler, flags):
     with tempfile.TemporaryDirectory() as scratch:
         directory = pathlib.Path(scratch)
-        run(compiler, "-std=gnu99", *flags, "-ffunction-sections", "-fcallgraph-info=su",
-            f"-I{ROOT / 'src'}", "-c", str(ROOT / "src" / "mecp.c"), "-o", str(directory / "mecp.o"),
+        run(compiler, "-std=gnu++11", *flags, "-ffunction-sections", "-fcallgraph-info=su",
+            f"-I{ROOT / 'src'}", "-c", str(ROOT / "src" / "mecp.cpp"), "-o", str(directory / "mecp.o"),
             "-dumpdir", f"{directory}/")
         stack = deepest_stack(next(directory.glob("*.ci")).read_text(encoding="utf-8"),
                               address_taken(directory / "mecp.o"))
         sizes = run("size", str(directory / "mecp.o")).splitlines()[1].split()
         text, data = int(sizes[0]), int(sizes[1])
-        probe = directory / "probe.c"
-        probe.write_text('#include "mecp.h"\nconst char message_size[sizeof(mecp_message_t)] = {0};\n',
+        probe = directory / "probe.cpp"
+        probe.write_text('#include "mecp.h"\nextern const char message_size[sizeof(mecp::Message)] = {};\n',
                          encoding="utf-8")
-        run(compiler, "-std=gnu99", *flags, f"-I{ROOT / 'src'}", "-c", str(probe), "-o",
+        run(compiler, "-std=gnu++11", *flags, f"-I{ROOT / 'src'}", "-c", str(probe), "-o",
             str(directory / "probe.o"))
         symbols = run("nm", "-S", "--defined-only", str(directory / "probe.o")).splitlines()
         message_size = next(int(line.split()[1], 16) for line in symbols
@@ -139,7 +144,7 @@ def level_sizes(compiler):
 def arm_gcc():
     info = json.loads(run("pio", "system", "info", "--json-output"))
     return str(pathlib.Path(info["core_dir"]["value"]) / "packages" / "toolchain-rp2040-earlephilhower" /
-               "bin" / "arm-none-eabi-gcc")
+               "bin" / "arm-none-eabi-g++")
 
 
 def markdown(report):
@@ -152,19 +157,19 @@ def markdown(report):
                      f"{size['flash']} | {size['ram']} |")
     lines += ["", "Stack is the deepest call chain from each function.", "",
               "| Core | Compiler | " + " | ".join(f"`{name}` stack" for name in ENTRY_POINTS) +
-              " | `sizeof(mecp_message_t)` |", "|---|---|" + "---:|" * (len(ENTRY_POINTS) + 1)]
+              " | `sizeof(mecp::Message)` |", "|---|---|" + "---:|" * (len(ENTRY_POINTS) + 1)]
     for core, size in report["cores"].items():
         lines.append(f"| {core} | {size['compiler']} {size['flags']} | " +
                      " | ".join(str(size["stack"][name]) for name in ENTRY_POINTS) +
                      f" | {size['message_size']} |")
     lines += ["", f"Each `MECP_CONVENTIONS` level on Cortex-M4 ({report['cores']['Cortex-M4']['compiler']} "
               f"{' '.join(CORTEX_M4)}). `MECP_ENCODER=0` leaves out the encoder.", "",
-              "| `MECP_CONVENTIONS` | Flash | Flash, `MECP_ENCODER=0` | `mecp_decode` stack | "
-              "`mecp_encode` stack | `sizeof(mecp_message_t)` |", "|---|---:|---:|---:|---:|---:|"]
+              "| `MECP_CONVENTIONS` | Flash | Flash, `MECP_ENCODER=0` | `decode` stack | "
+              "`encode` stack | `sizeof(mecp::Message)` |", "|---|---:|---:|---:|---:|---:|"]
     for name, size in report["levels"].items():
         lines.append(f"| `{name}` | {size['flash']} | {size['decoder_flash']} | "
-                     f"{size['stack']['mecp_decode']} | "
-                     f"{size['stack']['mecp_encode']} | {size['message_size']} |")
+                     f"{size['stack']['decode']} | "
+                     f"{size['stack']['encode']} | {size['message_size']} |")
     return "\n".join(lines) + "\n"
 
 
@@ -176,7 +181,7 @@ def main():
         "commit": commit(),
         "boards": board_sizes(build_dir),
         "cores": {
-            "Cortex-M0+": core_sizes(arm, ["-mcpu=cortex-m0plus", "-mthumb", "-Os"]),
+            "Cortex-M0+": core_sizes(arm, ["-mcpu=cortex-m0plus", "-mthumb", "-Os", "-fno-exceptions", "-fno-rtti"]),
             "Cortex-M4": core_sizes(arm, CORTEX_M4),
         },
         "levels": level_sizes(arm),
