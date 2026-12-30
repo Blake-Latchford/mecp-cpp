@@ -20,8 +20,6 @@ PlatformIO, in `platformio.ini`:
 lib_deps = mecp-org/mecp@0.0.0
 ```
 
-Arduino IDE: install **mecp** from the Library Manager.
-
 Or copy `src/mecp.h` and `src/mecp.c` into your project.
 
 ## Use
