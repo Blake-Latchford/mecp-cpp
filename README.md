@@ -51,7 +51,7 @@ if (mecp::encode(reply, wire, sizeof wire) == mecp::EncodeResult::encoded) {
 
 `mecp::encode` writes the §6.6 canonical form: codes in ascending order, then the conventions, then the tail. Instead of writing a message it can't send, it returns `too_long`, `forbidden_character`, or `invalid_` and the first field, in canonical order, outside its encoding pattern or that wouldn't decode as given (`invalid_severity`, `invalid_codes`, `invalid_app_designator` through `invalid_duration`); an app designator without a `U` code is `invalid_app_designator`, a duration without `R03` is `invalid_duration`. It assembles the message as given in your buffer before putting it in canonical form, so the message must fit as given: a tail that only fits once its whitespace runs are collapsed is refused as too long. A position is set with `set_gps(mecp::Latitude(lat_e6), mecp::Longitude(lon_e6))`, in microdegrees: `lround(lat * 1e6)`; a time with `set_timestamp(mecp::Hour(14), mecp::Minute(30))`. The argument types keep the two halves of each from being swapped.
 
-See [examples/DecodeEncode](examples/DecodeEncode/DecodeEncode.ino).
+See [examples/main.cpp](examples/main.cpp).
 
 ## Build options
 
@@ -66,20 +66,7 @@ Set them for the whole build. The conventions change `mecp::Message`, so every f
 build_flags = -DMECP_CONVENTIONS=MECP_THROUGH_GPS -DMECP_ENCODER=0
 ```
 
-That is PlatformIO's `platformio.ini`. Arduino compiles the library apart from the sketch, so a `#define` before `#include <mecp.h>` reaches the sketch but not the library. Give each flag to the C++ compiler instead. With arduino-cli:
-
-```sh
-arduino-cli compile --fqbn <board> \
-  --build-property "compiler.cpp.extra_flags=-DMECP_CONVENTIONS=MECP_THROUGH_GPS"
-```
-
-The Arduino IDE has no build flags. Put the same property in a `platform.local.txt` next to the board core's `platform.txt`, where it applies to every sketch built for that core until the core is updated:
-
-```ini
-compiler.cpp.extra_flags=-DMECP_CONVENTIONS=MECP_THROUGH_GPS
-```
-
-Or change the defaults in the library's `src/mecp.h`, which updating the library undoes.
+That is PlatformIO's `platformio.ini`. A `#define` before `#include <mecp.h>` reaches only that file, not the library. Or change the defaults in the library's `src/mecp.h`, which updating the library undoes.
 
 A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decodes a prefix of the §6.1 decode order, which the spec allows as long as every earlier convention is applied; later conventions stay in the tail. Each level also drops the fields it doesn't decode from `mecp::Message` and `mecp::Builder`.
 
@@ -99,7 +86,7 @@ A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decod
 
 `mecp::Message` is 436 bytes on a 32-bit target, as is a `mecp::Builder`, and holds no pointers, so it copies like any struct. By default it stores 48 codes and 189 bytes of freetext shared by its string fields, enough for any 200-byte message: `MECP/0/M01 ` is the shortest prefix. A longer input still decodes, with `truncated` set; conventions are then read from the stored freetext only.
 
-With every convention, on Cortex-M, `mecp::encode` needs about 1.1 KB of stack and `mecp::decode` about 0.6 KB. Under PlatformIO the library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting; the Arduino IDE has no per-library flags, so there it takes the framework's, gnu++11 or later. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
+With every convention, on Cortex-M, `mecp::encode` needs about 1.1 KB of stack and `mecp::decode` about 0.6 KB. Under PlatformIO the library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting; copied into a project, it takes that project's flags, which must be gnu++11 or later. `make footprint` measures flash, static RAM and stack for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
 
 ## Conformance
 

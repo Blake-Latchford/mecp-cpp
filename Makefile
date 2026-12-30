@@ -28,7 +28,7 @@ TOOLS        := .tools
 CLANG_TIDY   := $(TOOLS)/bin/clang-tidy
 CLANG_FORMAT := $(TOOLS)/bin/clang-format
 LLVM_TOOLS   := $(TOOLS)/llvm-$(LLVM_VERSION)
-FORMATTED    := src/mecp.cpp src/mecp.h test/test_mecp.cpp test/fuzz_mecp.cpp examples/DecodeEncode/DecodeEncode.ino
+FORMATTED    := src/mecp.cpp src/mecp.h test/test_mecp.cpp test/fuzz_mecp.cpp examples/main.cpp
 
 # clang-tidy reads the C++ headers of the GCC that builds the library.
 TIDY_FLAGS   := -std=gnu++11 --gcc-install-dir=$(dir $(shell $(CXX) -print-libgcc-file-name)) -Isrc -I$(BUILD)
@@ -105,7 +105,7 @@ footprint: | $(BUILD)
 	$(PIO) pkg pack --output $(BUILD)/package/mecp.tar.gz
 	tar -xzf $(BUILD)/package/mecp.tar.gz -C $(BUILD)/package/mecp
 	$(PIO) ci --lib=$(BUILD)/package/mecp --project-conf=test/platformio.ini --build-dir=$(BUILD)/pio \
-		--keep-build-dir examples/DecodeEncode/DecodeEncode.ino
+		--keep-build-dir examples/main.cpp
 	$(PYTHON) -I tools/footprint.py $(BUILD)/pio $(BUILD)/footprint
 
 clean:

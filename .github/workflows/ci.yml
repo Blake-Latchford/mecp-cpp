@@ -59,16 +59,3 @@ jobs:
         with:
           name: footprint
           path: build/footprint.*
-
-  arduino-lint:
-    runs-on: ubuntu-latest
-    steps:
-      # actions/checkout can't fetch from a SHA-256 repository.
-      - run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
-      - uses: arduino/arduino-lint-action@v3.0.0
-        with:
-          library-manager: "false"
-          compliance: strict
