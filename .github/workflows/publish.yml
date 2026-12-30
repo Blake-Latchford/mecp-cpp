@@ -11,6 +11,8 @@ jobs:
   publish:
     needs: ci
     runs-on: ubuntu-latest
+    env:
+      PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
     steps:
       # actions/checkout can't fetch from a SHA-256 repository.
       - run: |
@@ -29,9 +31,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install platformio
-      - run: pio pkg publish --owner mecp-org --no-interactive
-        env:
-          PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
+      # Without the secret, the release goes to GitHub only.
+      - if: env.PLATFORMIO_AUTH_TOKEN != ''
+        run: pio pkg publish --owner mecp-org --no-interactive
 
   release:
     needs: publish
