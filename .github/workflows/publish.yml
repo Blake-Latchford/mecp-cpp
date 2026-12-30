@@ -1,0 +1,60 @@
+name: Publish
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout can't fetch from a SHA-256 repository.
+      - run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: The tag and both manifests name one library version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qx "  \"version\": \"$version\"," library.json
+          grep -qx "version=$version" library.properties
+      - name: The header and the vendored suite name one MECP version
+        run: |
+          protocol="$(sed -n 's/^#define MECP_PROTOCOL_VERSION "\(.*\)"$/\1/p' src/mecp.h)"
+          grep -qx "  \"protocolVersion\": \"$protocol\"," test/data/upstream/freetext/manifest.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: pio pkg publish --owner mecp-org --no-interactive
+        env:
+          PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: footprint
+      - name: Create the GitHub release with the footprint, or add it to one made by hand
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" footprint.json footprint.md --clobber --repo "$GITHUB_REPOSITORY"
+            gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+            if ! grep -q '^## Memory footprint' notes.md; then
+              { printf '\n'; cat footprint.md; } >> notes.md
+              gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" footprint.json footprint.md --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file footprint.md --repo "$GITHUB_REPOSITORY"
+          fi

@@ -1,0 +1,21 @@
+{
+  "name": "mecp",
+  "version": "0.0.0",
+  "description": "MECP (Mesh Emergency Communication Protocol) encoder and decoder in C99, with no heap",
+  "keywords": ["mecp", "emergency", "meshcore", "lora", "mesh"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mecp-org/mecp-c.git"
+  },
+  "homepage": "https://github.com/mecp-org/MECP",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": "mecp.h",
+  "build": {
+    "flags": "-Os"
+  },
+  "export": {
+    "include": ["src", "examples", "LICENSE", "README.md", "library.json", "library.properties"]
+  }
+}

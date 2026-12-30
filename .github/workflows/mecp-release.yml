@@ -1,0 +1,64 @@
+name: MECP release
+
+# Publishes the README's "implements MECP" badge, red while mecp-org/MECP has a
+# release newer than the one this library implements, and fails the run then.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # actions/checkout can't fetch from a SHA-256 repository.
+      - run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          implemented="v$(sed -n 's/^#define MECP_PROTOCOL_VERSION "\(.*\)"$/\1/p' src/mecp.h)"
+          latest="$(gh api repos/mecp-org/MECP/releases/latest --jq .tag_name || true)"
+          echo "Implemented $implemented, latest $latest"
+          if [ "$implemented" = v ] || [ -z "$latest" ]; then
+            message=invalid color=red
+          elif [ "$implemented" = "$latest" ]; then
+            message="$implemented" color=brightgreen
+          else
+            message="$implemented" color=red
+          fi
+          mkdir _site
+          printf '{"schemaVersion":1,"label":"implements MECP","message":"%s","color":"%s"}\n' \
+            "$message" "$color" > _site/mecp.json
+          echo "implemented=$implemented" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v5
+      - env:
+          IMPLEMENTED: ${{ steps.compare.outputs.implemented }}
+          LATEST: ${{ steps.compare.outputs.latest }}
+        run: |
+          if [ "$IMPLEMENTED" != "$LATEST" ]; then
+            echo "::error::mecp-org/MECP released ${LATEST:-an unreadable version}; this library implements $IMPLEMENTED"
+            exit 1
+          fi

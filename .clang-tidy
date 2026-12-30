@@ -1,0 +1,10 @@
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  cppcoreguidelines-init-variables,
+  readability-identifier-length,
+  readability-isolate-declaration
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/src/'
