@@ -4,10 +4,10 @@
 Usage: footprint.py <pio build dir> <output file>
 
 Writes a Markdown report. Each board's flash comes from its mecp.cpp object,
-as its framework compiled it. Each MECP_CONVENTIONS level is measured on
-Cortex-M4 with the RP2040 toolchain's GCC, because worst-case stack comes from
-GCC's call graph (-fcallgraph-info, GCC 10 or later), without exceptions or
-RTTI, which the library doesn't use.
+as its framework compiled it. Each MECP_CONVENTIONS level is compiled with the
+command PlatformIO compiled mecp.cpp with for rp2040, plus the level's macros.
+Worst-case stack comes from GCC's call graph (-fcallgraph-info), which needs
+GCC 10 or later, so the board must have one.
 """
 
 import configparser
@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,7 @@ ENTRY_POINT = re.compile(r"mecp::(?:Builder::|Message::)?(\w+)\(")
 LEVELS = ["MECP_CODES_ONLY", "MECP_THROUGH_APP_DESIGNATOR", "MECP_THROUGH_GPS", "MECP_THROUGH_TIMESTAMP",
           "MECP_THROUGH_LANGUAGE", "MECP_THROUGH_CALLSIGN", "MECP_THROUGH_REFERENCE", "MECP_THROUGH_PAX",
           "MECP_ALL_CONVENTIONS"]
-CORTEX_M4 = ["-mcpu=cortex-m4", "-mthumb", "-Os", "-fno-exceptions", "-fno-rtti"]
+LEVELS_ENVIRONMENT = "rp2040"
 CI_NODE = re.compile(r'node: \{ title: "([^"]+)" label: "[^"]*\\n[^"]*\\n(\d+) bytes')
 CI_EDGE = re.compile(r'edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"')
 ARM_CALLS = {"R_ARM_CALL", "R_ARM_JUMP24", "R_ARM_THM_CALL", "R_ARM_THM_JUMP24"}
@@ -99,42 +100,48 @@ def deepest_stack(call_graph, pointer_targets):
     return {function: depth(linked_names[function]) for function in ENTRY_POINTS if function in linked_names}
 
 
-def core_sizes(compiler, flags):
+def compile_command(build_dir):
+    """PlatformIO's command for mecp.cpp in LEVELS_ENVIRONMENT, without its
+    output and source file, and the directory it runs in."""
+    run("pio", "run", "-d", str(build_dir), "-e", LEVELS_ENVIRONMENT, "-t", "compiledb")
+    entries = json.loads((build_dir / "compile_commands.json").read_text(encoding="utf-8"))
+    entry = next(entry for entry in entries if pathlib.Path(entry["file"]).name == "mecp.cpp")
+    arguments = shlex.split(entry["command"])
+    output = arguments.index("-o")
+    del arguments[output:output + 2]
+    arguments.remove(entry["file"])
+    return arguments, entry["directory"], entry["file"]
+
+
+def level_size(command, defines):
+    arguments, working_directory, source = command
     with tempfile.TemporaryDirectory() as scratch:
         directory = pathlib.Path(scratch)
-        run(compiler, "-std=gnu++11", *flags, "-ffunction-sections", "-fcallgraph-info=su",
-            f"-I{ROOT / 'src'}", "-c", str(ROOT / "src" / "mecp.cpp"), "-o", str(directory / "mecp.o"),
-            "-dumpdir", f"{directory}/")
+        run(*arguments, *defines, "-fcallgraph-info=su", "-dumpdir", f"{directory}/", "-o",
+            str(directory / "mecp.o"), source, cwd=working_directory)
         stack = deepest_stack(next(directory.glob("*.ci")).read_text(encoding="utf-8"),
                               address_taken(directory / "mecp.o"))
         sizes = run("size", str(directory / "mecp.o")).splitlines()[1].split()
         text, data = int(sizes[0]), int(sizes[1])
         probe = directory / "probe.cpp"
-        probe.write_text('#include "mecp.h"\nextern const char message_size[sizeof(mecp::Message)] = {};\n',
+        probe.write_text('#include <mecp.h>\nextern const char message_size[sizeof(mecp::Message)] = {};\n',
                          encoding="utf-8")
-        run(compiler, "-std=gnu++11", *flags, f"-I{ROOT / 'src'}", "-c", str(probe), "-o",
-            str(directory / "probe.o"))
+        run(*arguments, *defines, "-o", str(directory / "probe.o"), str(probe), cwd=working_directory)
         symbols = run("nm", "-S", "--defined-only", str(directory / "probe.o")).splitlines()
         message_size = next(int(line.split()[1], 16) for line in symbols
                             if line.endswith(" message_size"))
     return {"flash": text + data, "stack": stack, "message_size": message_size}
 
 
-def level_sizes(compiler):
-    """Each MECP_CONVENTIONS level on Cortex-M4, with and without the encoder."""
+def level_sizes(command):
+    """Each MECP_CONVENTIONS level, with and without the encoder."""
     levels = {}
     for name in LEVELS:
-        with_encoder = core_sizes(compiler, CORTEX_M4 + [f"-DMECP_CONVENTIONS={name}"])
-        without = core_sizes(compiler, CORTEX_M4 + [f"-DMECP_CONVENTIONS={name}", "-DMECP_ENCODER=0"])
+        with_encoder = level_size(command, [f"-DMECP_CONVENTIONS={name}"])
+        without = level_size(command, [f"-DMECP_CONVENTIONS={name}", "-DMECP_ENCODER=0"])
         levels[name] = {"flash": with_encoder["flash"], "decoder_flash": without["flash"],
                         "stack": with_encoder["stack"], "message_size": with_encoder["message_size"]}
     return levels
-
-
-def arm_gcc():
-    info = json.loads(run("pio", "system", "info", "--json-output"))
-    return str(pathlib.Path(info["core_dir"]["value"]) / "packages" / "toolchain-rp2040-earlephilhower" /
-               "bin" / "arm-none-eabi-g++")
 
 
 def markdown(report):
@@ -143,8 +150,8 @@ def markdown(report):
              "| Board | Flash (bytes) |", "|---|---:|"]
     for environment, size in report["boards"].items():
         lines.append(f"| {environment} | {size['flash']} |")
-    lines += ["", f"Each `MECP_CONVENTIONS` level on Cortex-M4 ({report['levels_compiler']} "
-              f"{' '.join(CORTEX_M4)}). `MECP_ENCODER=0` leaves out the encoder.", "",
+    lines += ["", f"Each `MECP_CONVENTIONS` level as {LEVELS_ENVIRONMENT} compiles the library, with "
+              f"{report['levels_compiler']}. `MECP_ENCODER=0` leaves out the encoder.", "",
               "| `MECP_CONVENTIONS` | Flash | Flash, `MECP_ENCODER=0` | `decode` stack | "
               "`encode` stack | `sizeof(mecp::Message)` |", "|---|---:|---:|---:|---:|---:|"]
     for name, size in report["levels"].items():
@@ -156,13 +163,13 @@ def markdown(report):
 
 def main():
     build_dir, output = (pathlib.Path(argument) for argument in sys.argv[1:])
-    arm = arm_gcc()
+    command = compile_command(build_dir)
     report = {
         "version": library_version(),
         "commit": commit(),
         "boards": board_sizes(build_dir),
-        "levels_compiler": f"GCC {run(arm, '-dumpfullversion').strip()}",
-        "levels": level_sizes(arm),
+        "levels_compiler": f"GCC {run(command[0][0], '-dumpfullversion').strip()}",
+        "levels": level_sizes(command),
     }
     output.write_text(markdown(report), encoding="utf-8")
 
