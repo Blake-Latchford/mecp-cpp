@@ -582,29 +582,33 @@ static_assert(!std::is_constructible<mecp::Latitude, int>::value, "Latitude(int)
 static_assert(!std::is_constructible<mecp::Longitude, double>::value, "Longitude(double)");
 
 void test_coordinates() {
-  check(mecp::Latitude::degrees(48.652).value == 48652000, "coordinates: degrees", "latitude");
-  check(mecp::Longitude::degrees(-20.1305).value == -20130500, "coordinates: negative degrees", "longitude");
-  check(mecp::Latitude::degrees(48).value == 48000000, "coordinates: whole degrees", "latitude");
-  check(mecp::Latitude::microdegrees(48652000).value == 48652000, "coordinates: int", "latitude");
-  check(mecp::Latitude::microdegrees(48652000L).value == 48652000, "coordinates: long", "latitude");
-  check(mecp::Longitude::microdegrees(180000000).value == 180000000 &&
-            mecp::Longitude::microdegrees(-180000000).value == -180000000,
-        "coordinates: the limits in microdegrees", "longitude");
-  check(mecp::Longitude::microdegrees(180000001).value == INT32_MAX &&
-            mecp::Longitude::microdegrees(INT32_MIN).value == INT32_MAX,
-        "coordinates: past 180 degrees in microdegrees", "longitude");
-  check(mecp::Latitude::microdegrees(90000000).value == 90000000 &&
-            mecp::Latitude::microdegrees(-90000001).value == INT32_MAX,
-        "coordinates: latitude's limit in microdegrees", "latitude");
-  check(mecp::Longitude::degrees(180.0).value == 180000000 &&
-            mecp::Longitude::degrees(-180.0).value == -180000000,
-        "coordinates: the limits in degrees", "longitude");
-  check(mecp::Longitude::degrees(180.001).value == INT32_MAX, "coordinates: past 180 degrees", "longitude");
-  check(mecp::Latitude::degrees(90.0).value == 90000000 && mecp::Latitude::degrees(90.001).value == INT32_MAX,
-        "coordinates: latitude's limit is 90 degrees", "latitude");
-  check(mecp::Latitude::degrees(1e300).value == INT32_MAX, "coordinates: past int32_t in degrees",
+  check(mecp::Latitude::degrees(48.652).in_microdegrees() == 48652000, "coordinates: degrees", "latitude");
+  check(mecp::Longitude::degrees(-20.1305).in_microdegrees() == -20130500, "coordinates: negative degrees",
+        "longitude");
+  check(mecp::Latitude::degrees(48).in_microdegrees() == 48000000, "coordinates: whole degrees", "latitude");
+  check(mecp::Latitude::microdegrees(48652000).in_microdegrees() == 48652000, "coordinates: int", "latitude");
+  check(mecp::Latitude::microdegrees(48652000L).in_microdegrees() == 48652000, "coordinates: long",
         "latitude");
-  check(mecp::Longitude::degrees(std::numeric_limits<double>::quiet_NaN()).value == INT32_MAX,
+  check(mecp::Longitude::microdegrees(180000000).in_microdegrees() == 180000000 &&
+            mecp::Longitude::microdegrees(-180000000).in_microdegrees() == -180000000,
+        "coordinates: the limits in microdegrees", "longitude");
+  check(mecp::Longitude::microdegrees(180000001).in_microdegrees() == INT32_MAX &&
+            mecp::Longitude::microdegrees(INT32_MIN).in_microdegrees() == INT32_MAX,
+        "coordinates: past 180 degrees in microdegrees", "longitude");
+  check(mecp::Latitude::microdegrees(90000000).in_microdegrees() == 90000000 &&
+            mecp::Latitude::microdegrees(-90000001).in_microdegrees() == INT32_MAX,
+        "coordinates: latitude's limit in microdegrees", "latitude");
+  check(mecp::Longitude::degrees(180.0).in_microdegrees() == 180000000 &&
+            mecp::Longitude::degrees(-180.0).in_microdegrees() == -180000000,
+        "coordinates: the limits in degrees", "longitude");
+  check(mecp::Longitude::degrees(180.001).in_microdegrees() == INT32_MAX, "coordinates: past 180 degrees",
+        "longitude");
+  check(mecp::Latitude::degrees(90.0).in_microdegrees() == 90000000 &&
+            mecp::Latitude::degrees(90.001).in_microdegrees() == INT32_MAX,
+        "coordinates: latitude's limit is 90 degrees", "latitude");
+  check(mecp::Latitude::degrees(1e300).in_microdegrees() == INT32_MAX, "coordinates: past int32_t in degrees",
+        "latitude");
+  check(mecp::Longitude::degrees(std::numeric_limits<double>::quiet_NaN()).in_microdegrees() == INT32_MAX,
         "coordinates: NaN", "longitude");
 }
 

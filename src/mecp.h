@@ -64,14 +64,9 @@ constexpr size_t callsign_max = 12;
 
 enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3 };
 
-/* A position coordinate, at most limit_degrees either side of zero, made by
- * a factory that names its unit: Latitude::degrees(48.652) or
- * Latitude::microdegrees(48652000). Degrees are rounded half away from zero.
- * A value past the limit, or NaN, is stored as INT32_MAX, which encode()
- * refuses as invalid_gps. */
 template <int limit_degrees> class Coordinate {
 public:
-  /* NaN fails both comparisons. */
+  /* NaN becomes INT32_MAX. */
   static Coordinate degrees(double degrees) {
     return Coordinate(degrees >= -limit_degrees && degrees <= limit_degrees
                           ? static_cast<int32_t>(degrees * 1e6 + (degrees < 0 ? -0.5 : 0.5))
@@ -82,12 +77,14 @@ public:
                                                                                                 : INT32_MAX);
   }
 
-  int32_t value;
+  int32_t in_microdegrees() const { return microdegrees_; }
 
 private:
   static constexpr int32_t limit_microdegrees = INT32_C(1000000) * limit_degrees;
 
-  explicit Coordinate(int32_t microdegrees) : value(microdegrees) {}
+  explicit Coordinate(int32_t microdegrees) : microdegrees_(microdegrees) {}
+
+  int32_t microdegrees_;
 };
 
 /* Builder's position arguments, as distinct types so the two can't be
@@ -287,8 +284,8 @@ public:
 #if MECP_CONVENTIONS >= MECP_THROUGH_GPS
   void set_gps(Latitude latitude, Longitude longitude) {
     draft.has_gps_ = true;
-    draft.lat_e6_ = latitude.value;
-    draft.lon_e6_ = longitude.value;
+    draft.lat_e6_ = latitude.in_microdegrees();
+    draft.lon_e6_ = longitude.in_microdegrees();
   }
 #endif
 
