@@ -16,6 +16,6 @@
     "flags": "-Os -std=gnu++11 -fno-exceptions"
   },
   "export": {
-    "include": ["src", "examples", "LICENSE", "README.md", "library.json"]
+    "include": ["src", "LICENSE", "README.md", "library.json"]
   }
 }

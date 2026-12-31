@@ -51,8 +51,6 @@ if (reply.encode(wire, sizeof wire) == mecp::EncodeResult::encoded) {
 
 Size the buffer to what your transport carries, plus the NUL, so that `encode` refuses a message the transport can't send as `too_long`. `mecp::max_bytes + 1` holds any message. MeshCore carries at most `MAX_TEXT_LEN` (160) bytes in a direct message and refuses a longer one; a channel message carries `MAX_TEXT_LEN` less the `<sender name>: ` prefix it adds, and MeshCore silently cuts off the rest.
 
-See [examples/main.cpp](examples/main.cpp).
-
 ## Build options
 
 | Macro | Default | Value |

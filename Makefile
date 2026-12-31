@@ -28,7 +28,7 @@ TOOLS        := .tools
 CLANG_TIDY   := $(TOOLS)/bin/clang-tidy
 CLANG_FORMAT := $(TOOLS)/bin/clang-format
 LLVM_TOOLS   := $(TOOLS)/llvm-$(LLVM_VERSION)
-FORMATTED    := src/mecp.cpp src/mecp.h test/test_mecp.cpp test/fuzz_mecp.cpp examples/main.cpp
+FORMATTED    := src/mecp.cpp src/mecp.h test/test_mecp.cpp test/fuzz_mecp.cpp test/footprint.cpp
 
 # clang-tidy reads the C++ headers of the GCC that builds the library.
 TIDY_FLAGS   := -std=gnu++11 --gcc-install-dir=$(dir $(shell $(CXX) -print-libgcc-file-name)) -Isrc -I$(BUILD)
@@ -97,15 +97,15 @@ lint: $(LLVM_TOOLS) $(BUILD)/vectors.h
 	$(CXX) $(CXX_FLAGS) -fanalyzer -Isrc -I$(BUILD) -c test/test_mecp.cpp -o /dev/null
 	$(CXX) $(CXX_FLAGS) -fanalyzer -Isrc -c test/fuzz_mecp.cpp -o /dev/null
 
-# Builds the example for each board in test/platformio.ini from the packed
-# library, the files that get published, then measures them.
+# Builds test/footprint.cpp for each board in test/platformio.ini from the
+# packed library, the files that get published, then measures them.
 footprint: | $(BUILD)
 	rm -rf $(BUILD)/package $(BUILD)/pio
 	mkdir -p $(BUILD)/package/mecp
 	$(PIO) pkg pack --output $(BUILD)/package/mecp.tar.gz
 	tar -xzf $(BUILD)/package/mecp.tar.gz -C $(BUILD)/package/mecp
 	$(PIO) ci --lib=$(BUILD)/package/mecp --project-conf=test/platformio.ini --build-dir=$(BUILD)/pio \
-		--keep-build-dir examples/main.cpp
+		--keep-build-dir test/footprint.cpp
 	$(PYTHON) -I tools/footprint.py $(BUILD)/pio $(BUILD)/footprint.md
 
 clean:
