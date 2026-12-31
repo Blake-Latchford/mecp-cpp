@@ -408,6 +408,15 @@ void test_encode() {
   check_encode_result("encode: a later convention stays in the tail", builder, EncodeResult::encoded,
                       "MECP/1/S01 bring 5pax");
 #endif
+  builder = message_with(Severity::routine, "T01");
+  builder.set_tail("I75 blocked");
+  check_encode_result("encode: a code that starts the tail stays in place", builder, EncodeResult::encoded,
+                      "MECP/3/T01 I75 blocked");
+  builder = message_with(Severity::routine, "T01");
+  builder.add_code("A01");
+  builder.set_tail("B52");
+  check_encode_result("encode: the given codes are sorted ahead of the tail", builder, EncodeResult::encoded,
+                      "MECP/3/A01 T01 B52");
 #if DECODES(MECP_ALL_CONVENTIONS)
   builder = message_with(Severity::safety, "R03");
   builder.set_duration(std::chrono::hours(48));

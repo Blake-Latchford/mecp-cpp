@@ -842,8 +842,8 @@ public:
   }
 
 #if MECP_ENCODER
-  static void sort_codes(Message &message) {
-    for (size_t index = 1; index < message.code_count_; index++) {
+  static void sort_codes(Message &message, size_t count) {
+    for (size_t index = 1; index < count; index++) {
       Code code = message.codes_[index];
       size_t slot = index;
       for (; slot > 0 && code_after(message.codes_[slot - 1], code); slot--)
@@ -1419,7 +1419,9 @@ EncodeResult assemble_canonical(const Message &message, Writer &out) {
   result = check_decoded(message, decoded);
   if (result != EncodeResult::encoded) return result;
   if (decoded.truncated()) return EncodeResult::too_long;
-  MessageWriter::sort_codes(decoded);
+  /* The given codes come first; a code that starts the tail follows them
+   * and stays in the tail's place. */
+  MessageWriter::sort_codes(decoded, message.code_count());
   out.restart();
   return assemble(decoded, out);
 }
@@ -1427,8 +1429,8 @@ EncodeResult assemble_canonical(const Message &message, Writer &out) {
 } // namespace
 
 /* Assembles the message in `buffer`, decodes that, refuses a field that
- * doesn't decode as given, then sorts the decoded message's codes and
- * assembles it over the buffer: a convention written in the tail is then
+ * doesn't decode as given, then sorts the given codes and assembles the
+ * decoded message over the buffer: a convention written in the tail is then
  * encoded as that convention. */
 EncodeResult Builder::encode(char *buffer, size_t buffer_size) const {
   EncodeResult result = EncodeResult::too_long;

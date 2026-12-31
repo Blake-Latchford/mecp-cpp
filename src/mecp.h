@@ -341,15 +341,8 @@ public:
   void set_duration(std::chrono::minutes duration) { draft.duration_ = stored_minutes(duration); }
 #endif
 
-  /* Write the §6.6 canonical form of the built message to `buffer`: codes in
-   * ascending order, then the conventions in §6.1 rule 5 order, then the
-   * tail. A convention written in the tail is encoded as that convention.
-   * Writes at most min(buffer_size - 1, max_bytes) bytes plus a NUL; on
-   * failure `buffer` is "". `buffer` also holds the message as given before
-   * it is put in canonical form, so a message that only fits once its tail's
-   * whitespace is collapsed or its conventions are normalised is refused as
-   * too long. A truncated message is refused as too long. The footprint
-   * report of each release gives its stack use. */
+  /* `buffer` is guaranteed to be null terminated.
+   * It doesn't collapse whitespace if the tail makes the message too long. */
   EncodeResult encode(char *buffer, size_t buffer_size) const;
 
 private:
