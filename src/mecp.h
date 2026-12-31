@@ -64,25 +64,30 @@ constexpr size_t callsign_max = 12;
 
 enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3 };
 
-/* A position coordinate, at most limit_degrees either side of zero. It takes
- * microdegrees as an integer or degrees as a double, rounded half away from
- * zero. An integer outside int32_t, degrees past the limit, or NaN, is
- * stored as INT32_MAX, which encode() refuses as invalid_gps. There is an
- * overload for each of int, long and long long because int32_t is int on
- * some targets and long on others, and either would otherwise be ambiguous
- * with double. */
-template <int limit_degrees> struct Coordinate {
-  explicit Coordinate(int microdegrees) : value(microdegrees) {}
-  explicit Coordinate(long microdegrees) : Coordinate(static_cast<long long>(microdegrees)) {}
-  explicit Coordinate(long long microdegrees)
-      : value(microdegrees >= INT32_MIN && microdegrees <= INT32_MAX ? static_cast<int32_t>(microdegrees)
-                                                                     : INT32_MAX) {}
+/* A position coordinate, at most limit_degrees either side of zero, made by
+ * a factory that names its unit: Latitude::degrees(48.652) or
+ * Latitude::microdegrees(48652000). Degrees are rounded half away from zero.
+ * A value past the limit, or NaN, is stored as INT32_MAX, which encode()
+ * refuses as invalid_gps. */
+template <int limit_degrees> class Coordinate {
+public:
   /* NaN fails both comparisons. */
-  explicit Coordinate(double degrees)
-      : value(degrees >= -limit_degrees && degrees <= limit_degrees
-                  ? static_cast<int32_t>(degrees * 1e6 + (degrees < 0 ? -0.5 : 0.5))
-                  : INT32_MAX) {}
+  static Coordinate degrees(double degrees) {
+    return Coordinate(degrees >= -limit_degrees && degrees <= limit_degrees
+                          ? static_cast<int32_t>(degrees * 1e6 + (degrees < 0 ? -0.5 : 0.5))
+                          : INT32_MAX);
+  }
+  static Coordinate microdegrees(int32_t microdegrees) {
+    return Coordinate(microdegrees >= -limit_microdegrees && microdegrees <= limit_microdegrees ? microdegrees
+                                                                                                : INT32_MAX);
+  }
+
   int32_t value;
+
+private:
+  static constexpr int32_t limit_microdegrees = INT32_C(1000000) * limit_degrees;
+
+  explicit Coordinate(int32_t microdegrees) : value(microdegrees) {}
 };
 
 /* Builder's position arguments, as distinct types so the two can't be

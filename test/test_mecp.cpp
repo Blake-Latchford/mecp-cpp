@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <type_traits>
 
 using mecp::Message;
 using mecp::Severity;
@@ -233,7 +234,9 @@ void encoder_input(const Vector &vector, Builder &builder) {
   builder.set_app_designator(vector.app_designator);
 #endif
 #if DECODES(MECP_THROUGH_GPS)
-  if (vector.has_gps) builder.set_gps(mecp::Latitude(vector.lat_e6), mecp::Longitude(vector.lon_e6));
+  if (vector.has_gps)
+    builder.set_gps(mecp::Latitude::microdegrees(vector.lat_e6),
+                    mecp::Longitude::microdegrees(vector.lon_e6));
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
   if (vector.has_timestamp)
@@ -336,9 +339,10 @@ void test_refusals() {
 #endif
 #if DECODES(MECP_THROUGH_GPS)
   builder = message_with(Severity::routine, "T05");
-  builder.set_gps(mecp::Latitude(95000000), mecp::Longitude(0));
+  builder.set_gps(mecp::Latitude::microdegrees(95000000), mecp::Longitude::microdegrees(0));
   check_encode_result("refuse: a latitude out of range", builder, EncodeResult::invalid_gps, "");
-  builder.set_gps(mecp::Latitude(0), mecp::Longitude(std::numeric_limits<double>::quiet_NaN()));
+  builder.set_gps(mecp::Latitude::degrees(0),
+                  mecp::Longitude::degrees(std::numeric_limits<double>::quiet_NaN()));
   check_encode_result("refuse: a NaN longitude", builder, EncodeResult::invalid_gps, "");
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
@@ -413,7 +417,7 @@ void test_encode() {
 #endif
 #if DECODES(MECP_THROUGH_GPS)
   builder = message_with(Severity::mayday, "P05");
-  builder.set_gps(mecp::Latitude(-500000), mecp::Longitude(0));
+  builder.set_gps(mecp::Latitude::microdegrees(-500000), mecp::Longitude::microdegrees(0));
   check_encode_result("encode: a negative coordinate under 1", builder, EncodeResult::encoded,
                       "MECP/0/P05 -0.5,0.0");
 #endif
@@ -573,21 +577,35 @@ void test_invalid_utf8() {
         "invalid UTF-8: U+FFFD that doesn't fit", "tail");
 }
 
+/* A bare number names no unit. */
+static_assert(!std::is_constructible<mecp::Latitude, int>::value, "Latitude(int)");
+static_assert(!std::is_constructible<mecp::Longitude, double>::value, "Longitude(double)");
+
 void test_coordinates() {
-  check(mecp::Latitude(48.652).value == 48652000, "coordinates: degrees", "latitude");
-  check(mecp::Longitude(-20.1305).value == -20130500, "coordinates: negative degrees", "longitude");
-  check(mecp::Latitude(48652000).value == 48652000, "coordinates: int", "latitude");
-  check(mecp::Latitude(48652000L).value == 48652000, "coordinates: long", "latitude");
-  check(mecp::Latitude(48652000LL).value == 48652000, "coordinates: long long", "latitude");
-  check(mecp::Latitude(5000000000LL).value == INT32_MAX, "coordinates: past int32_t", "latitude");
-  check(mecp::Longitude(180.0).value == 180000000 && mecp::Longitude(-180.0).value == -180000000,
+  check(mecp::Latitude::degrees(48.652).value == 48652000, "coordinates: degrees", "latitude");
+  check(mecp::Longitude::degrees(-20.1305).value == -20130500, "coordinates: negative degrees", "longitude");
+  check(mecp::Latitude::degrees(48).value == 48000000, "coordinates: whole degrees", "latitude");
+  check(mecp::Latitude::microdegrees(48652000).value == 48652000, "coordinates: int", "latitude");
+  check(mecp::Latitude::microdegrees(48652000L).value == 48652000, "coordinates: long", "latitude");
+  check(mecp::Longitude::microdegrees(180000000).value == 180000000 &&
+            mecp::Longitude::microdegrees(-180000000).value == -180000000,
+        "coordinates: the limits in microdegrees", "longitude");
+  check(mecp::Longitude::microdegrees(180000001).value == INT32_MAX &&
+            mecp::Longitude::microdegrees(INT32_MIN).value == INT32_MAX,
+        "coordinates: past 180 degrees in microdegrees", "longitude");
+  check(mecp::Latitude::microdegrees(90000000).value == 90000000 &&
+            mecp::Latitude::microdegrees(-90000001).value == INT32_MAX,
+        "coordinates: latitude's limit in microdegrees", "latitude");
+  check(mecp::Longitude::degrees(180.0).value == 180000000 &&
+            mecp::Longitude::degrees(-180.0).value == -180000000,
         "coordinates: the limits in degrees", "longitude");
-  check(mecp::Longitude(180.001).value == INT32_MAX, "coordinates: past 180 degrees", "longitude");
-  check(mecp::Latitude(90.0).value == 90000000 && mecp::Latitude(90.001).value == INT32_MAX,
+  check(mecp::Longitude::degrees(180.001).value == INT32_MAX, "coordinates: past 180 degrees", "longitude");
+  check(mecp::Latitude::degrees(90.0).value == 90000000 && mecp::Latitude::degrees(90.001).value == INT32_MAX,
         "coordinates: latitude's limit is 90 degrees", "latitude");
-  check(mecp::Latitude(1e300).value == INT32_MAX, "coordinates: past int32_t in degrees", "latitude");
-  check(mecp::Longitude(std::numeric_limits<double>::quiet_NaN()).value == INT32_MAX, "coordinates: NaN",
-        "longitude");
+  check(mecp::Latitude::degrees(1e300).value == INT32_MAX, "coordinates: past int32_t in degrees",
+        "latitude");
+  check(mecp::Longitude::degrees(std::numeric_limits<double>::quiet_NaN()).value == INT32_MAX,
+        "coordinates: NaN", "longitude");
 }
 
 void test_helpers() {
