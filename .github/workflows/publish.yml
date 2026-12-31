@@ -9,7 +9,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: ci
+    needs: [ci, footprint]
     runs-on: ubuntu-latest
     env:
       PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
@@ -34,6 +34,25 @@ jobs:
       # Without the secret, the release goes to GitHub only.
       - if: env.PLATFORMIO_AUTH_TOKEN != ''
         run: pio pkg publish --owner mecp-org --no-interactive
+
+  footprint:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout can't fetch from a SHA-256 repository.
+      - run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: make footprint
+      - run: cat build/footprint.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: footprint
+          path: build/footprint.md
 
   release:
     needs: publish
