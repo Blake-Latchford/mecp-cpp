@@ -1,6 +1,6 @@
 {
   "name": "mecp",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "MECP (Mesh Emergency Communication Protocol) encoder and decoder in C++11, with no heap",
   "keywords": ["mecp", "emergency", "meshcore", "lora", "mesh"],
   "repository": {

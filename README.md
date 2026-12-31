@@ -17,7 +17,7 @@ The decoder reads the §6.1 freetext conventions: app designator, GPS position, 
 PlatformIO, in `platformio.ini`:
 
 ```ini
-lib_deps = https://github.com/Blake-Latchford/mecp-cpp.git
+lib_deps = https://github.com/Blake-Latchford/mecp-cpp.git#v0.0.1
 ```
 
 ## Use
