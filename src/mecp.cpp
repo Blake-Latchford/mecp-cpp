@@ -842,20 +842,15 @@ public:
   }
 
 #if MECP_ENCODER
-  static void sort_codes(Message &message, size_t count) {
-    for (size_t index = 1; index < count; index++) {
-      Code code = message.codes_[index];
-      size_t slot = index;
-      for (; slot > 0 && code_after(message.codes_[slot - 1], code); slot--)
-        message.codes_[slot] = message.codes_[slot - 1];
-      message.codes_[slot] = code;
-    }
+  static void sort_codes(Message &message) {
+    for (size_t index = 1; index < message.code_count_; index++)
+      insert_code(message, message.codes_[index], index);
   }
 
   static bool add_code(Message &message, const char *code) {
-    if (message.code_count_ == code_capacity || !parse_code(code, message.codes_[message.code_count_]))
-      return false;
-    message.code_count_++;
+    Code parsed = {};
+    if (message.code_count_ == code_capacity || !parse_code(code, parsed)) return false;
+    insert_code(message, parsed, message.code_count_++);
     return true;
   }
 
@@ -874,6 +869,17 @@ public:
 #endif
 
 private:
+#if MECP_ENCODER
+  /* Puts `code` among the sorted codes_[0, count), shifting the later ones
+   * into codes_[count]. */
+  static void insert_code(Message &message, Code code, size_t count) {
+    size_t slot = count;
+    for (; slot > 0 && code_after(message.codes_[slot - 1], code); slot--)
+      message.codes_[slot] = message.codes_[slot - 1];
+    message.codes_[slot] = code;
+  }
+#endif
+
   static Message::TextOffset &offset(Message &message, Field field) {
     return message.string_offsets_[static_cast<size_t>(field)];
   }
@@ -1050,6 +1056,10 @@ bool Message::has_code(const char *wanted) const {
 }
 
 #if MECP_ENCODER
+Builder::Builder(const Message &message) : draft(message) {
+  MessageWriter::sort_codes(draft);
+}
+
 void Builder::add_code(const char *code) {
   if (!MessageWriter::add_code(draft, code) && failure == EncodeResult::encoded)
     failure = EncodeResult::invalid_codes;
@@ -1130,7 +1140,6 @@ public:
   const char *text() const { return buffer; }
   size_t length() const { return length_written; }
   bool overflowed() const { return overflow; }
-  void restart() { length_written = 0; }
 
 private:
   char *buffer;
@@ -1298,11 +1307,30 @@ void put_code(Writer &writer, Code code) {
   writer.put(text);
 }
 
+#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
 /* Writes a string field with its prefix, when it is set. */
 void put_field(Writer &writer, const char *prefix, const char *field) {
   if (!field[0]) return;
   writer.put(prefix, strlen(prefix));
   writer.put(field, strlen(field));
+}
+#endif
+
+/* A byte that starts no UTF-8 sequence is written as U+FFFD, as the decoder
+ * reads it, so the encoder never sends invalid UTF-8. */
+void put_tail(Writer &writer, const char *tail) {
+  const char *end = tail + strlen(tail);
+  if (tail == end) return;
+  writer.put(" ");
+  for (const char *cursor = tail; cursor < end;) {
+    uint32_t codepoint = 0;
+    size_t length = utf8_next(cursor, end, codepoint);
+    if (codepoint == 0xFFFD && length == 1)
+      writer.put("\357\277\275");
+    else
+      writer.put(cursor, length);
+    cursor += length;
+  }
 }
 
 /* The message with its conventions in canonical order and its codes in
@@ -1359,7 +1387,7 @@ EncodeResult assemble(const Message &message, Writer &writer) {
     put_duration(writer, message.duration());
   }
 #endif
-  put_field(writer, " ", message.tail());
+  put_tail(writer, message.tail());
   if (writer.overflowed()) return EncodeResult::too_long;
   for (const char *cursor = writer.text(), *end = writer.text() + writer.length(); cursor < end;) {
     uint32_t codepoint = 0;
@@ -1412,7 +1440,7 @@ EncodeResult check_decoded(const Message &given, const Message &decoded) {
   return EncodeResult::encoded;
 }
 
-EncodeResult assemble_canonical(const Message &message, Writer &out) {
+EncodeResult assemble_checked(const Message &message, Writer &out) {
   Message decoded;
   EncodeResult result = assemble(message, out);
   if (result != EncodeResult::encoded) return result;
@@ -1421,20 +1449,13 @@ EncodeResult assemble_canonical(const Message &message, Writer &out) {
   if (!MessageWriter::decode(out.text(), out.length(), decoded)) return EncodeResult::invalid_codes;
   result = check_decoded(message, decoded);
   if (result != EncodeResult::encoded) return result;
-  if (decoded.truncated()) return EncodeResult::too_long;
-  /* The given codes come first; a code that starts the tail follows them
-   * and stays in the tail's place. */
-  MessageWriter::sort_codes(decoded, message.code_count());
-  out.restart();
-  return assemble(decoded, out);
+  return decoded.truncated() ? EncodeResult::too_long : EncodeResult::encoded;
 }
 
 } // namespace
 
-/* Assembles the message in `buffer`, decodes that, refuses a field that
- * doesn't decode as given, then sorts the given codes and assembles the
- * decoded message over the buffer: a convention written in the tail is then
- * encoded as that convention. */
+/* Assembles the message in `buffer`, decodes that and refuses a field that
+ * doesn't decode as given. */
 EncodeResult Builder::encode(char *buffer, size_t buffer_size) const {
   EncodeResult result = EncodeResult::too_long;
 
@@ -1443,7 +1464,7 @@ EncodeResult Builder::encode(char *buffer, size_t buffer_size) const {
   if (failure != EncodeResult::encoded)
     result = failure;
   else if (!draft.truncated())
-    result = assemble_canonical(draft, out);
+    result = assemble_checked(draft, out);
   buffer[result == EncodeResult::encoded ? out.length() : 0] = '\0';
   return result;
 }

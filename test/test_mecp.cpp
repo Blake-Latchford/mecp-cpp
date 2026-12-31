@@ -401,12 +401,18 @@ void test_refusals() {
 void test_encode() {
   Builder builder = message_with(Severity::urgent, "S01");
   builder.set_tail("bring  5pax");
-#if DECODES(MECP_THROUGH_PAX)
-  check_encode_result("encode: a convention in the tail", builder, EncodeResult::encoded,
-                      "MECP/1/S01 5pax bring");
-#else
-  check_encode_result("encode: a later convention stays in the tail", builder, EncodeResult::encoded,
-                      "MECP/1/S01 bring 5pax");
+  check_encode_result("encode: the tail as given", builder, EncodeResult::encoded, "MECP/1/S01 bring  5pax");
+#if DECODES(MECP_THROUGH_GPS)
+  builder = message_with(Severity::routine, "T01");
+  builder.set_tail("at 48.1,20.2");
+  check_encode_result("encode: a coordinate stays in the tail", builder, EncodeResult::encoded,
+                      "MECP/3/T01 at 48.1,20.2");
+#endif
+#if DECODES(MECP_ALL_CONVENTIONS)
+  builder = message_with(Severity::routine, "R03");
+  builder.set_tail("5 people");
+  check_encode_result("encode: a duration stays in the tail", builder, EncodeResult::encoded,
+                      "MECP/3/R03 5 people");
 #endif
   builder = message_with(Severity::routine, "T01");
   builder.set_tail("I75 blocked");
@@ -479,8 +485,8 @@ void test_setters() {
   check_encode_result("setters: a later setter keeps the failure", builder, EncodeResult::too_long, "");
 }
 
-/* The message is assembled in the caller's buffer before it is put in
- * canonical form, so it must fit as given. */
+/* encode() doesn't collapse the tail's whitespace, so the tail must fit as
+ * given. */
 void test_draft_must_fit() {
   Builder builder = message_with(Severity::routine, "T05");
   char tail[mecp::freetext_capacity + 2] = {};
@@ -491,7 +497,7 @@ void test_draft_must_fit() {
   builder.set_tail(tail);
   check_encode_result("encode: collapsing whitespace would make it fit", builder, EncodeResult::too_long, "");
   builder.set_tail("a   b");
-  check_encode_result("encode: whitespace collapsed", builder, EncodeResult::encoded, "MECP/3/T05 a b");
+  check_encode_result("encode: whitespace kept", builder, EncodeResult::encoded, "MECP/3/T05 a   b");
 }
 #endif
 

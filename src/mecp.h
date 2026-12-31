@@ -287,11 +287,12 @@ private:
 class Builder {
 public:
   Builder() = default;
-  explicit Builder(const Message &message) : draft(message) {}
+  explicit Builder(const Message &message);
 
   void set_severity(Severity severity) { draft.severity_ = severity; }
-  /* Appends a code, e.g. "M01". Past code_capacity codes, or with `code`
-   * not [A-Z][0-9]{2}, encode() returns invalid_codes. */
+  /* Adds a code, e.g. "M01", in ascending order among the others. Past
+   * code_capacity codes, or with `code` not [A-Z][0-9]{2}, encode() returns
+   * invalid_codes. */
   void add_code(const char *code);
 
   /* The string setters copy `text`, which must not point into this
@@ -341,8 +342,9 @@ public:
   void set_duration(std::chrono::minutes duration) { draft.duration_ = stored_minutes(duration); }
 #endif
 
-  /* `buffer` is guaranteed to be null terminated.
-   * It doesn't collapse whitespace if the tail makes the message too long. */
+  /* Writes the codes in ascending order, then the conventions in §6.1
+   * rule 5 order, then the tail as given. `buffer` is guaranteed to be null
+   * terminated. */
   EncodeResult encode(char *buffer, size_t buffer_size) const;
 
 private:
