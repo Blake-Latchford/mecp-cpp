@@ -1111,7 +1111,11 @@ public:
     length_written += length;
   }
 
-  void put(const char *text) { put(text, strlen(text)); }
+  /* Writes `text` up to its first NUL, or all of it without one. */
+  template <size_t N> void put(const char (&text)[N]) {
+    const void *nul = memchr(text, '\0', N);
+    put(text, nul ? static_cast<size_t>(static_cast<const char *>(nul) - text) : N);
+  }
 
   void put_number(uint32_t value) {
     char digits_out[10] = {};
@@ -1158,15 +1162,14 @@ void put_coordinate(Writer &writer, int32_t microdegrees_value) {
                                               : static_cast<uint32_t>(microdegrees_value);
   uint32_t fraction = magnitude % 1000000;
   char fraction_digits[6] = {};
-  size_t kept = 6;
-  if (microdegrees_value < 0) writer.put("-", 1);
+  if (microdegrees_value < 0) writer.put("-");
   writer.put_number(magnitude / 1000000);
-  writer.put(".", 1);
+  writer.put(".");
   for (size_t digit = 6; digit-- > 0; fraction /= 10)
     fraction_digits[digit] = static_cast<char>('0' + fraction % 10);
-  while (kept > 1 && fraction_digits[kept - 1] == '0')
-    kept--;
-  writer.put(fraction_digits, kept);
+  for (size_t last = sizeof fraction_digits - 1; last > 0 && fraction_digits[last] == '0'; last--)
+    fraction_digits[last] = '\0';
+  writer.put(fraction_digits);
 }
 #endif
 
@@ -1175,7 +1178,7 @@ void put_two_digits(Writer &writer, int value) {
   char pair[2] = {};
   pair[0] = static_cast<char>('0' + value / 10);
   pair[1] = static_cast<char>('0' + value % 10);
-  writer.put(pair, 2);
+  writer.put(pair);
 }
 #endif
 
@@ -1233,16 +1236,16 @@ void put_duration(Writer &writer, std::chrono::minutes duration) {
   uint32_t value = static_cast<uint32_t>(duration.count());
   if (value % 1440 == 0) {
     writer.put_number(value / 1440);
-    writer.put("d", 1);
+    writer.put("d");
   } else if (value < 60) {
     writer.put_number(value);
-    writer.put("min", 3);
+    writer.put("min");
   } else {
     writer.put_number(value / 60);
-    writer.put("h", 1);
+    writer.put("h");
     if (value % 60) {
       writer.put_number(value % 60);
-      writer.put("min", 3);
+      writer.put("min");
     }
   }
 }
@@ -1292,14 +1295,14 @@ EncodeResult check_fields(const Message &message) {
 void put_code(Writer &writer, Code code) {
   const char text[3] = { code.category, static_cast<char>('0' + code.number / 10),
                          static_cast<char>('0' + code.number % 10) };
-  writer.put(text, 3);
+  writer.put(text);
 }
 
 /* Writes a string field with its prefix, when it is set. */
 void put_field(Writer &writer, const char *prefix, const char *field) {
   if (!field[0]) return;
-  writer.put(prefix);
-  writer.put(field);
+  writer.put(prefix, strlen(prefix));
+  writer.put(field, strlen(field));
 }
 
 /* The message with its conventions in canonical order and its codes in
@@ -1308,11 +1311,11 @@ EncodeResult assemble(const Message &message, Writer &writer) {
   EncodeResult checked = check_fields(message);
 
   if (checked != EncodeResult::encoded) return checked;
-  writer.put("MECP/", 5);
+  writer.put("MECP/");
   writer.put_number(static_cast<uint32_t>(message.severity()));
-  writer.put("/", 1);
+  writer.put("/");
   for (size_t index = 0; index < message.code_count(); index++) {
-    if (index) writer.put(" ", 1);
+    if (index) writer.put(" ");
     put_code(writer, message.code(index));
   }
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
@@ -1320,15 +1323,15 @@ EncodeResult assemble(const Message &message, Writer &writer) {
 #endif
 #if DECODES(MECP_THROUGH_GPS)
   if (message.has_gps()) {
-    writer.put(" ", 1);
+    writer.put(" ");
     put_coordinate(writer, message.lat_e6());
-    writer.put(",", 1);
+    writer.put(",");
     put_coordinate(writer, message.lon_e6());
   }
 #endif
 #if DECODES(MECP_THROUGH_TIMESTAMP)
   if (message.has_timestamp()) {
-    writer.put(" @", 2);
+    writer.put(" @");
     put_two_digits(writer, static_cast<int>(
                                std::chrono::duration_cast<std::chrono::hours>(message.timestamp()).count()));
     put_two_digits(writer, static_cast<int>((message.timestamp() % std::chrono::hours(1)).count()));
@@ -1345,14 +1348,14 @@ EncodeResult assemble(const Message &message, Writer &writer) {
 #endif
 #if DECODES(MECP_THROUGH_PAX)
   if (message.pax()) {
-    writer.put(" ", 1);
+    writer.put(" ");
     writer.put_number(static_cast<uint32_t>(message.pax()));
-    writer.put("pax", 3);
+    writer.put("pax");
   }
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
   if (message.duration() != std::chrono::minutes::zero()) {
-    writer.put(" ", 1);
+    writer.put(" ");
     put_duration(writer, message.duration());
   }
 #endif
