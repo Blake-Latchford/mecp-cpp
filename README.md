@@ -86,7 +86,7 @@ A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decod
 
 `mecp::Message` holds no pointers, so it copies like any struct. By default it stores 48 codes and 189 bytes of freetext shared by its string fields, enough for any 200-byte message: `MECP/0/M01 ` is the shortest prefix. A longer input still decodes, with `truncated` set; conventions are then read from the stored freetext only.
 
-The library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting. `make footprint` measures flash for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level on Cortex-M4. CI runs it on every commit, and each GitHub release carries the result as `footprint.md` and `footprint.json`.
+The library builds with `-Os -std=gnu++11 -fno-exceptions` whatever the framework's optimisation level, dialect and exception setting. `make footprint` measures flash for each board in `test/platformio.ini`, and flash, stack and `sizeof(mecp::Message)` for each feature level on Cortex-M4. CI runs it on every commit, and each GitHub release carries the result in its notes.
 
 ## Conformance
 

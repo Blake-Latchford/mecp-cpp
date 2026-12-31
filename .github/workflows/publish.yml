@@ -49,13 +49,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" footprint.json footprint.md --clobber --repo "$GITHUB_REPOSITORY"
             gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
             if ! grep -q '^## Memory footprint' notes.md; then
               { printf '\n'; cat footprint.md; } >> notes.md
               gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
             fi
           else
-            gh release create "$GITHUB_REF_NAME" footprint.json footprint.md --verify-tag \
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
               --title "$GITHUB_REF_NAME" --notes-file footprint.md --repo "$GITHUB_REPOSITORY"
           fi

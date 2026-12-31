@@ -106,7 +106,7 @@ footprint: | $(BUILD)
 	tar -xzf $(BUILD)/package/mecp.tar.gz -C $(BUILD)/package/mecp
 	$(PIO) ci --lib=$(BUILD)/package/mecp --project-conf=test/platformio.ini --build-dir=$(BUILD)/pio \
 		--keep-build-dir examples/main.cpp
-	$(PYTHON) -I tools/footprint.py $(BUILD)/pio $(BUILD)/footprint
+	$(PYTHON) -I tools/footprint.py $(BUILD)/pio $(BUILD)/footprint.md
 
 clean:
 	rm -rf $(BUILD)

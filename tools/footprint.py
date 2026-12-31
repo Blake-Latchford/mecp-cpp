@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Measure the library's memory footprint.
 
-Usage: footprint.py <pio build dir> <output prefix>
+Usage: footprint.py <pio build dir> <output file>
 
-Writes <output prefix>.json and <output prefix>.md. Each board's flash comes
-from its mecp.cpp object, as its framework compiled it. Each MECP_CONVENTIONS
-level is measured on Cortex-M4 with the RP2040 toolchain's GCC, because
-worst-case stack comes from GCC's call graph (-fcallgraph-info, GCC 10 or
-later), without exceptions or RTTI, which the library doesn't use.
+Writes a Markdown report. Each board's flash comes from its mecp.cpp object,
+as its framework compiled it. Each MECP_CONVENTIONS level is measured on
+Cortex-M4 with the RP2040 toolchain's GCC, because worst-case stack comes from
+GCC's call graph (-fcallgraph-info, GCC 10 or later), without exceptions or
+RTTI, which the library doesn't use.
 """
 
 import configparser
@@ -164,8 +164,7 @@ def main():
         "levels_compiler": f"GCC {run(arm, '-dumpfullversion').strip()}",
         "levels": level_sizes(arm),
     }
-    output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    output.with_suffix(".md").write_text(markdown(report), encoding="utf-8")
+    output.write_text(markdown(report), encoding="utf-8")
 
 
 if __name__ == "__main__":
