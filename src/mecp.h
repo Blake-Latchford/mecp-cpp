@@ -279,11 +279,12 @@ private:
 
 #if MECP_ENCODER
 /* The fields of a message to encode. Builder() is an empty message;
- * Builder(message) starts from a decoded one. The setters other than
- * add_code() don't check a value against its encoding pattern; encode()
- * does. A setter that refuses
- * its value leaves the field unchanged, and encode() then fails, however
- * later setters fare. */
+ * Builder(message) starts from a decoded one. set_language(),
+ * set_callsign() and set_reference() fold case and separators as decode
+ * does. The setters other than add_code() don't check a value against its
+ * encoding pattern; encode() does. A setter that refuses its value leaves
+ * the field unchanged, and encode() then fails, however later setters
+ * fare. */
 class Builder {
 public:
   Builder() = default;
@@ -348,7 +349,8 @@ public:
   EncodeResult encode(char *buffer, size_t buffer_size) const;
 
 private:
-  void set_string(Message::StringField field, const char *text);
+  void set_string(Message::StringField field, const char *text,
+                  size_t (*fold)(const char *text, size_t length, char *out));
 
   /* A value outside int32_t is stored as -1, which encode() refuses. */
   static int32_t stored_minutes(std::chrono::minutes minutes) {

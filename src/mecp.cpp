@@ -763,9 +763,45 @@ bool decode_duration(Freetext &freetext, int32_t &minutes) {
 }
 
 #endif
+#if MECP_ENCODER || DECODES(MECP_THROUGH_APP_DESIGNATOR)
+/* Writes the `length` bytes of `text` to `out` as a string field stores
+ * them, and returns how many bytes it wrote, at most `length`. */
+using Fold = size_t (*)(const char *text, size_t length, char *out);
+
+size_t copy_text(const char *text, size_t length, char *out) {
+  memcpy(out, text, length);
+  return length;
+}
+
+#endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
-char language_fold(char character) {
-  return character == '_' ? '-' : to_lower(character);
+size_t fold_language(const char *text, size_t length, char *out) {
+  for (size_t position = 0; position < length; position++)
+    out[position] = text[position] == '_' ? '-' : to_lower(text[position]);
+  return length;
+}
+
+#endif
+#if DECODES(MECP_THROUGH_CALLSIGN)
+size_t fold_callsign(const char *text, size_t length, char *out) {
+  for (size_t position = 0; position < length; position++)
+    out[position] = to_upper(text[position]);
+  return length;
+}
+
+#endif
+#if DECODES(MECP_THROUGH_REFERENCE)
+/* Lowercase, each run of - and _ one - (§6.6). */
+size_t fold_reference(const char *text, size_t length, char *out) {
+  size_t folded = 0;
+  for (size_t position = 0; position < length; position++) {
+    char character = text[position];
+    if (character != '-' && character != '_')
+      out[folded++] = to_lower(character);
+    else if (folded == 0 || out[folded - 1] != '-')
+      out[folded++] = '-';
+  }
+  return folded;
 }
 
 #endif
@@ -783,12 +819,6 @@ int32_t microdegrees(const char *cursor, const char *end) {
     scaled = scaled * 10 + (cursor < end ? *cursor++ - '0' : 0);
   if (cursor < end && *cursor >= '5') scaled++;
   return static_cast<int32_t>(negative ? -scaled : scaled);
-}
-
-#endif
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
-char keep_character(char character) {
-  return character;
 }
 
 #endif
@@ -854,16 +884,13 @@ public:
     return true;
   }
 
-  static bool set(Message &message, Field field, const char *text) {
+  static bool set(Message &message, Field field, const char *text, Fold fold) {
     size_t length = strlen(text);
     size_t old_size =
         offset(message, field) ? strlen(message.string_buffer_ + offset(message, field)) + 1 : 0;
     if (length > 0 && length + 1 > free_bytes(message) + old_size) return false;
     remove(message, field, old_size);
-    if (length > 0) {
-      memcpy(space(message, length), text, length);
-      keep(message, field, length);
-    }
+    if (length > 0) keep(message, field, fold(text, length, space(message, length)));
     return true;
   }
 #endif
@@ -923,36 +950,14 @@ private:
    * of the freetext, so they fit; one that didn't would be left out, with
    * `truncated` set. */
   static void copy_group(const Freetext &freetext, const Match &match, Message &message, Field field,
-                         char (*fold)(char)) {
+                         Fold fold) {
     size_t length = match.group[0].end - match.group[0].start;
     char *out = space(message, length);
     if (!out) {
       message.truncated_ = true;
       return;
     }
-    for (size_t position = 0; position < length; position++)
-      out[position] = fold(freetext.text[match.group[0].start + position]);
-    keep(message, field, length);
-  }
-#endif
-
-#if DECODES(MECP_THROUGH_REFERENCE)
-  static void normalise_reference(const Freetext &freetext, const Match &match, Message &message) {
-    size_t length = 0;
-    char *out = space(message, match.group[0].end - match.group[0].start);
-    if (!out) {
-      message.truncated_ = true;
-      return;
-    }
-    for (size_t position = match.group[0].start; position < match.group[0].end; position++) {
-      char character = freetext.text[position];
-      if (character == '-' || character == '_') {
-        if (length == 0 || out[length - 1] != '-') out[length++] = '-';
-      } else {
-        out[length++] = to_lower(character);
-      }
-    }
-    keep(message, Field::reference, length);
+    keep(message, field, fold(freetext.text + match.group[0].start, length, out));
   }
 #endif
 
@@ -997,7 +1002,7 @@ private:
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
     Match match = {};
     if (private_use && decode_convention(freetext, app_designator_pattern, nullptr, match))
-      copy_group(freetext, match, message, Field::app_designator, keep_character);
+      copy_group(freetext, match, message, Field::app_designator, copy_text);
 #else
     (void)private_use;
 #endif
@@ -1020,15 +1025,15 @@ private:
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
     if (decode_convention(freetext, language_pattern, nullptr, match))
-      copy_group(freetext, match, message, Field::language, language_fold);
+      copy_group(freetext, match, message, Field::language, fold_language);
 #endif
 #if DECODES(MECP_THROUGH_CALLSIGN)
     if (decode_convention(freetext, callsign_pattern, callsign_valid, match))
-      copy_group(freetext, match, message, Field::callsign, to_upper);
+      copy_group(freetext, match, message, Field::callsign, fold_callsign);
 #endif
 #if DECODES(MECP_THROUGH_REFERENCE)
     if (decode_convention(freetext, reference_pattern, reference_valid, match))
-      normalise_reference(freetext, match, message);
+      copy_group(freetext, match, message, Field::reference, fold_reference);
 #endif
 #if DECODES(MECP_THROUGH_PAX)
     if (decode_convention(freetext, pax_pattern, pax_valid, match))
@@ -1066,36 +1071,36 @@ void Builder::add_code(const char *code) {
 }
 
 /* The string fields don't fit together only in a message over max_bytes. */
-void Builder::set_string(Message::StringField field, const char *text) {
-  if (!MessageWriter::set(draft, field, text) && failure == EncodeResult::encoded)
+void Builder::set_string(Message::StringField field, const char *text, Fold fold) {
+  if (!MessageWriter::set(draft, field, text, fold) && failure == EncodeResult::encoded)
     failure = EncodeResult::too_long;
 }
 
 void Builder::set_tail(const char *text) {
-  set_string(Message::StringField::tail, text);
+  set_string(Message::StringField::tail, text, copy_text);
 }
 
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
 void Builder::set_app_designator(const char *text) {
-  set_string(Message::StringField::app_designator, text);
+  set_string(Message::StringField::app_designator, text, copy_text);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_LANGUAGE)
 void Builder::set_language(const char *text) {
-  set_string(Message::StringField::language, text);
+  set_string(Message::StringField::language, text, fold_language);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_CALLSIGN)
 void Builder::set_callsign(const char *text) {
-  set_string(Message::StringField::callsign, text);
+  set_string(Message::StringField::callsign, text, fold_callsign);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_REFERENCE)
 void Builder::set_reference(const char *text) {
-  set_string(Message::StringField::reference, text);
+  set_string(Message::StringField::reference, text, fold_reference);
 }
 #endif
 #endif

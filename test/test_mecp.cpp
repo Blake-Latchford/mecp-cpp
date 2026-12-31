@@ -354,21 +354,33 @@ void test_refusals() {
 #endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
   builder = message_with(Severity::routine, "T05");
-  builder.set_language("EN");
+  builder.set_language("DE_at");
+  check_encode_result("set_language folds as decode does", builder, EncodeResult::encoded,
+                      "MECP/3/T05 @de-at");
+  builder = message_with(Severity::routine, "T05");
+  builder.set_language("english");
   check_encode_result("refuse: a language outside its encoding pattern", builder,
                       EncodeResult::invalid_language, "");
 #endif
 #if DECODES(MECP_THROUGH_CALLSIGN)
   builder = message_with(Severity::routine, "T05");
+  builder.set_callsign("ab1cd");
+  check_encode_result("set_callsign folds as decode does", builder, EncodeResult::encoded,
+                      "MECP/3/T05 ~AB1CD");
+  builder = message_with(Severity::routine, "T05");
   builder.set_callsign("ABCDEFGHIJKLM");
   check_encode_result("refuse: a callsign over 12 characters", builder, EncodeResult::invalid_callsign, "");
   builder = message_with(Severity::routine, "T05");
-  builder.set_language("EN");
+  builder.set_language("english");
   builder.set_callsign("ABCDEFGHIJKLM");
   check_encode_result("refuse: the first invalid field in canonical order", builder,
                       EncodeResult::invalid_language, "");
 #endif
 #if DECODES(MECP_THROUGH_REFERENCE)
+  builder = message_with(Severity::routine, "T05");
+  builder.set_reference("Base_-Camp");
+  check_encode_result("set_reference folds as decode does", builder, EncodeResult::encoded,
+                      "MECP/3/T05 #base-camp");
   builder = message_with(Severity::routine, "T05");
   builder.set_reference("-hut");
   check_encode_result("refuse: a reference outside its encoding pattern", builder,
