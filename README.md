@@ -52,7 +52,7 @@ Size the buffer to what your transport carries, plus the NUL, so that `encode` r
 | `MECP_CONVENTIONS` | `MECP_ALL_CONVENTIONS` | the conventions decoded, from the table below |
 | `MECP_ENCODER` | `1` | `0` leaves out `mecp::Builder`, for a build that only receives |
 
-Set them for the whole build. The conventions change `mecp::Message`, so every file that includes `mecp.h` must see the same level as the library: nothing catches a mismatch, and the message is then misread.
+Set them for the whole build. The conventions change `mecp::Message`, so every file that includes `mecp.h` must see the same level as the library: a file that sees another level fails to link.
 
 ```ini
 build_flags = -DMECP_CONVENTIONS=MECP_THROUGH_GPS -DMECP_ENCODER=0

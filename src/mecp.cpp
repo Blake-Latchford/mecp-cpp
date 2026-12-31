@@ -15,6 +15,7 @@
 #define DECODES(level) (MECP_CONVENTIONS >= (level))
 
 namespace mecp {
+inline namespace MECP_LAYOUT {
 
 namespace {
 
@@ -1443,4 +1444,5 @@ EncodeResult Builder::encode(char *buffer, size_t buffer_size) const {
 }
 #endif
 
+} // namespace MECP_LAYOUT
 } // namespace mecp

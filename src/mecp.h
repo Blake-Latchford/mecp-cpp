@@ -20,9 +20,10 @@
  * last one it decodes, so each level decodes a prefix of that order and
  * leaves later conventions in the tail. Lower levels leave out code and
  * fields of mecp::Message, so every file of a build must see the same value,
- * for example -DMECP_CONVENTIONS=MECP_THROUGH_GPS in build_flags: nothing
- * catches a file that sees another level than the library. The levels
- * start at 1 because #if reads a misspelled name as 0, which is then refused. */
+ * for example -DMECP_CONVENTIONS=MECP_THROUGH_GPS in build_flags. The level
+ * is part of the library's symbol names, so a file that sees another level
+ * than the library fails to link. The levels start at 1 because #if reads a
+ * misspelled name as 0, which is then refused. */
 #define MECP_CODES_ONLY             1
 #define MECP_THROUGH_APP_DESIGNATOR 2
 #define MECP_THROUGH_GPS            3
@@ -44,7 +45,28 @@
 #define MECP_ENCODER 1
 #endif
 
+#if MECP_CONVENTIONS == MECP_CODES_ONLY
+#define MECP_LAYOUT codes_only
+#elif MECP_CONVENTIONS == MECP_THROUGH_APP_DESIGNATOR
+#define MECP_LAYOUT through_app_designator
+#elif MECP_CONVENTIONS == MECP_THROUGH_GPS
+#define MECP_LAYOUT through_gps
+#elif MECP_CONVENTIONS == MECP_THROUGH_TIMESTAMP
+#define MECP_LAYOUT through_timestamp
+#elif MECP_CONVENTIONS == MECP_THROUGH_LANGUAGE
+#define MECP_LAYOUT through_language
+#elif MECP_CONVENTIONS == MECP_THROUGH_CALLSIGN
+#define MECP_LAYOUT through_callsign
+#elif MECP_CONVENTIONS == MECP_THROUGH_REFERENCE
+#define MECP_LAYOUT through_reference
+#elif MECP_CONVENTIONS == MECP_THROUGH_PAX
+#define MECP_LAYOUT through_pax
+#else
+#define MECP_LAYOUT all_conventions
+#endif
+
 namespace mecp {
+inline namespace MECP_LAYOUT {
 
 constexpr char protocol_version[] = "1.6.1";
 
@@ -348,6 +370,7 @@ private:
 /* Whether Message::decode() would return true, without a Message. */
 bool is_message(const char *text);
 
+} // namespace MECP_LAYOUT
 } // namespace mecp
 
 #endif /* MECP_H */

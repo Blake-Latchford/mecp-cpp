@@ -66,6 +66,9 @@ test: lib $(TESTS)
 	if nm -uj $(BUILD)/mecp.o | grep -xE '$(RUNTIME_SYMBOLS)'; then exit 1; fi
 	$(CXX) -std=gnu++11 -DMECP_CONVENTIONS=MECP_THROUGH_GSP -Isrc -c src/mecp.cpp -o /dev/null 2>&1 | \
 		grep -q "MECP_CONVENTIONS must be"
+	printf '%s\n' '#include <mecp.h>' 'int main() { mecp::Message message; return mecp::Message::decode("", message); }' | \
+		$(CXX) -std=gnu++11 -DMECP_CONVENTIONS=MECP_THROUGH_GPS -Isrc -x c++ - -x none $(BUILD)/libmecp.a -o /dev/null 2>&1 | \
+		grep -q 'undefined reference to .mecp::through_gps::Message::decode'
 
 $(BUILD)/fuzz_mecp: test/fuzz_mecp.cpp $(SOURCES) | $(BUILD)
 	$(FUZZ_CXX) -std=gnu++11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Isrc \
