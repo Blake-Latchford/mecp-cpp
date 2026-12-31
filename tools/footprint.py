@@ -3,12 +3,11 @@
 
 Usage: footprint.py <pio build dir> <output prefix>
 
-Writes <output prefix>.json and <output prefix>.md. Flash and static RAM come
-from each board's mecp.cpp object, as its framework compiled it. Worst-case
-stack comes from GCC's call graph (-fcallgraph-info, GCC 10 or later), so it
-is measured with the RP2040 toolchain's GCC for each Cortex-M core rather
-than with each board's own compiler, without exceptions or RTTI, which the
-library doesn't use.
+Writes <output prefix>.json and <output prefix>.md. Each board's flash comes
+from its mecp.cpp object, as its framework compiled it. Each MECP_CONVENTIONS
+level is measured on Cortex-M4 with the RP2040 toolchain's GCC, because
+worst-case stack comes from GCC's call graph (-fcallgraph-info, GCC 10 or
+later), without exceptions or RTTI, which the library doesn't use.
 """
 
 import configparser
@@ -21,7 +20,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ENTRY_POINTS = ["decode", "encode", "is_message"]
+ENTRY_POINTS = ["decode", "encode"]
 ENTRY_POINT = re.compile(r"mecp::(?:Builder::|Message::)?(\w+)\(")
 LEVELS = ["MECP_CODES_ONLY", "MECP_THROUGH_APP_DESIGNATOR", "MECP_THROUGH_GPS", "MECP_THROUGH_TIMESTAMP",
           "MECP_THROUGH_LANGUAGE", "MECP_THROUGH_CALLSIGN", "MECP_THROUGH_REFERENCE", "MECP_THROUGH_PAX",
@@ -49,28 +48,20 @@ def commit():
         return "none"
 
 
-def boards():
+def environments():
     config = configparser.ConfigParser()
     config.read(ROOT / "test" / "platformio.ini")
-    return {section[len("env:"):]: config[section]["board"]
-            for section in config.sections() if section.startswith("env:")}
-
-
-def compiler_of(object_path):
-    comment = run("readelf", "-p", ".comment", str(object_path))
-    found = re.search(r"GCC: \(.*?\) (\S+)", comment)
-    return f"GCC {found.group(1)}" if found else "unknown"
+    return [section[len("env:"):] for section in config.sections() if section.startswith("env:")]
 
 
 def board_sizes(build_dir):
     sizes = {}
-    for environment, board in boards().items():
+    for environment in environments():
         objects = list((build_dir / ".pio" / "build" / environment).glob("**/mecp.cpp.o"))
         if len(objects) != 1:
             sys.exit(f"{environment}: expected one mecp.cpp.o, found {len(objects)}")
-        text, data, bss = (int(field) for field in run("size", str(objects[0])).splitlines()[1].split()[:3])
-        sizes[environment] = {"board": board, "compiler": compiler_of(objects[0]),
-                              "flash": text + data, "ram": data + bss}
+        text, data = (int(field) for field in run("size", str(objects[0])).splitlines()[1].split()[:2])
+        sizes[environment] = {"flash": text + data}
     return sizes
 
 
@@ -126,8 +117,7 @@ def core_sizes(compiler, flags):
         symbols = run("nm", "-S", "--defined-only", str(directory / "probe.o")).splitlines()
         message_size = next(int(line.split()[1], 16) for line in symbols
                             if line.endswith(" message_size"))
-    return {"compiler": f"GCC {run(compiler, '-dumpfullversion').strip()}", "flags": " ".join(flags),
-            "flash": text + data, "stack": stack, "message_size": message_size}
+    return {"flash": text + data, "stack": stack, "message_size": message_size}
 
 
 def level_sizes(compiler):
@@ -149,20 +139,11 @@ def arm_gcc():
 
 def markdown(report):
     lines = [f"## Memory footprint: mecp {report['version']}, commit {report['commit']}", "",
-             "Flash is the object's text and data; static RAM is its data and bss, as each board's "
-             "framework compiles the library.", "",
-             "| Board | Compiler | Flash (bytes) | Static RAM (bytes) |", "|---|---|---:|---:|"]
+             "Flash is the object's text and data, as each board's framework compiles the library.", "",
+             "| Board | Flash (bytes) |", "|---|---:|"]
     for environment, size in report["boards"].items():
-        lines.append(f"| {environment} ({size['board']}) | {size['compiler']} | "
-                     f"{size['flash']} | {size['ram']} |")
-    lines += ["", "Stack is the deepest call chain from each function.", "",
-              "| Core | Compiler | " + " | ".join(f"`{name}` stack" for name in ENTRY_POINTS) +
-              " | `sizeof(mecp::Message)` |", "|---|---|" + "---:|" * (len(ENTRY_POINTS) + 1)]
-    for core, size in report["cores"].items():
-        lines.append(f"| {core} | {size['compiler']} {size['flags']} | " +
-                     " | ".join(str(size["stack"][name]) for name in ENTRY_POINTS) +
-                     f" | {size['message_size']} |")
-    lines += ["", f"Each `MECP_CONVENTIONS` level on Cortex-M4 ({report['cores']['Cortex-M4']['compiler']} "
+        lines.append(f"| {environment} | {size['flash']} |")
+    lines += ["", f"Each `MECP_CONVENTIONS` level on Cortex-M4 ({report['levels_compiler']} "
               f"{' '.join(CORTEX_M4)}). `MECP_ENCODER=0` leaves out the encoder.", "",
               "| `MECP_CONVENTIONS` | Flash | Flash, `MECP_ENCODER=0` | `decode` stack | "
               "`encode` stack | `sizeof(mecp::Message)` |", "|---|---:|---:|---:|---:|---:|"]
@@ -180,10 +161,7 @@ def main():
         "version": library_version(),
         "commit": commit(),
         "boards": board_sizes(build_dir),
-        "cores": {
-            "Cortex-M0+": core_sizes(arm, ["-mcpu=cortex-m0plus", "-mthumb", "-Os", "-fno-exceptions", "-fno-rtti"]),
-            "Cortex-M4": core_sizes(arm, CORTEX_M4),
-        },
+        "levels_compiler": f"GCC {run(arm, '-dumpfullversion').strip()}",
         "levels": level_sizes(arm),
     }
     output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
