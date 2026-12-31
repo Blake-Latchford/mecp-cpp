@@ -89,12 +89,12 @@ enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3 
 template <int limit_degrees> class Coordinate {
 public:
   /* NaN becomes INT32_MAX. */
-  static Coordinate degrees(double degrees) {
+  static Coordinate from_degrees(double degrees) {
     return Coordinate(degrees >= -limit_degrees && degrees <= limit_degrees
                           ? static_cast<int32_t>(degrees * 1e6 + (degrees < 0 ? -0.5 : 0.5))
                           : INT32_MAX);
   }
-  static Coordinate microdegrees(int32_t microdegrees) {
+  static Coordinate from_microdegrees(int32_t microdegrees) {
     return Coordinate(microdegrees >= -limit_microdegrees && microdegrees <= limit_microdegrees ? microdegrees
                                                                                                 : INT32_MAX);
   }
