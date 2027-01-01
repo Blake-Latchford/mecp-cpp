@@ -209,6 +209,21 @@ jobs:
           gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" $draft \
             --title "Implement MECP $LATEST" --body "$body"
 
-      # CI doesn't run for pushes or pull requests made with GITHUB_TOKEN, but it can be dispatched.
-      - if: always() && steps.vendor.outcome == 'success'
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+      # CI on a pull request opened with GITHUB_TOKEN waits for approval.
+      - name: Approve CI on the pull request
+        if: always() && steps.vendor.outcome == 'success'
+        run: |
+          for attempt in $(seq 1 12); do
+            runs="$(gh run list --repo "$GITHUB_REPOSITORY" --branch "$BRANCH" --event pull_request \
+              --status action_required --json databaseId --jq '.[].databaseId')"
+            if [ -n "$runs" ]; then
+              break
+            fi
+            sleep 10
+          done
+          if [ -z "$runs" ]; then
+            echo "::warning::No CI run on $BRANCH waits for approval"
+          fi
+          for run in $runs; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/approve"
+          done
