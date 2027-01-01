@@ -52,17 +52,25 @@ def commit():
 def environments():
     config = configparser.ConfigParser()
     config.read(ROOT / "test" / "platformio.ini")
-    return [section[len("env:"):] for section in config.sections() if section.startswith("env:")]
+    return {section[len("env:"):]: config[section]["board"] for section in config.sections()
+            if section.startswith("env:")}
+
+
+def board_flash(board):
+    """PlatformIO's upload.maximum_size: the flash left for the program, less any
+    bootloader or SoftDevice."""
+    boards = json.loads(run("pio", "boards", "--json-output", board))
+    return next(entry["rom"] for entry in boards if entry["id"] == board)
 
 
 def board_sizes(build_dir):
     sizes = {}
-    for environment in environments():
+    for environment, board in environments().items():
         objects = list((build_dir / ".pio" / "build" / environment).glob("**/mecp.cpp.o"))
         if len(objects) != 1:
             sys.exit(f"{environment}: expected one mecp.cpp.o, found {len(objects)}")
         text, data = (int(field) for field in run("size", str(objects[0])).splitlines()[1].split()[:2])
-        sizes[environment] = {"flash": text + data}
+        sizes[environment] = {"flash": text + data, "board_flash": board_flash(board)}
     return sizes
 
 
@@ -146,10 +154,11 @@ def level_sizes(command):
 
 def markdown(report):
     lines = [f"## Memory footprint: mecp {report['version']}, commit {report['commit']}", "",
-             "Flash is the object's text and data, as each board's framework compiles the library.", "",
-             "| Board | Flash (bytes) |", "|---|---:|"]
+             "Flash is the object's text and data, as each board's framework compiles the library. "
+             "Each % is of the board's flash for the program, as PlatformIO's board definition gives it.", "",
+             "| Board | Flash (bytes) | % |", "|---|---:|---:|"]
     for environment, size in report["boards"].items():
-        lines.append(f"| {environment} | {size['flash']} |")
+        lines.append(f"| {environment} | {size['flash']} | {size['flash'] / size['board_flash']:.1%} |")
     lines += ["", f"Each `MECP_CONVENTIONS` level as {LEVELS_ENVIRONMENT} compiles the library, with "
               f"{report['levels_compiler']}. `MECP_ENCODER=0` leaves out the encoder. Each % is of "
               "`MECP_ALL_CONVENTIONS` with the encoder.", "",
