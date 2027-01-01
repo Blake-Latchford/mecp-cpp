@@ -2,9 +2,25 @@
  * MECP (Mesh Emergency Communication Protocol) encoder and decoder.
  * https://github.com/mecp-org/MECP
  *
- * C++11. No heap, no global state, no stdio, no exceptions. Text is UTF-8,
- * passed as a pointer and a byte length; output strings are NUL-terminated.
- * An invalid UTF-8 sequence decodes as U+FFFD (§6.1 Decoders).
+ * C++11. No heap, no global state, no stdio, no exceptions. Text is UTF-8
+ * and NUL-terminated, in and out. An invalid UTF-8 sequence decodes as
+ * U+FFFD (§6.1 Decoders).
+ *
+ *   mecp::Message message;
+ *   if (mecp::Message::decode("MECP/0/M01 need help 2pax", message)) {
+ *     message.severity(); // mecp::Severity::mayday
+ *     message.pax();      // 2
+ *     message.tail();     // "need help"
+ *   }
+ *
+ *   mecp::Builder reply;
+ *   reply.set_severity(mecp::Severity::routine);
+ *   reply.add_code("R03");
+ *   reply.set_duration(std::chrono::minutes(45));
+ *   char wire[mecp::max_bytes + 1];
+ *   if (reply.encode(wire, sizeof wire) == mecp::EncodeResult::encoded) {
+ *     // wire is "MECP/3/R03 45min"
+ *   }
  */
 #ifndef MECP_H
 #define MECP_H
@@ -88,7 +104,8 @@ enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3 
 
 template <int limit_degrees> class Coordinate {
 public:
-  /* NaN becomes INT32_MAX. */
+  /* A value past ±limit_degrees, or NaN, becomes INT32_MAX, for which
+   * Builder::encode() returns invalid_gps. */
   static Coordinate from_degrees(double degrees) {
     return Coordinate(degrees >= -limit_degrees && degrees <= limit_degrees
                           ? static_cast<int32_t>(degrees * 1e6 + (degrees < 0 ? -0.5 : 0.5))
@@ -173,81 +190,54 @@ public:
    * Conventions are read from the stored freetext only. */
   bool truncated() const { return truncated_; }
 
+  /* The string getters return pointers into this Message, valid until it
+   * is destroyed, decoded into or assigned to. */
+
   /* The freetext no convention claimed, whitespace runs collapsed to one
    * space and the ends trimmed (§6.6 rule 3). */
   const char *tail() const { return string(StringField::tail); }
 
-private:
-  uint8_t code_count_ = 0;
-  std::array<Code, code_capacity> codes_ = {};
-  Severity severity_ = Severity::mayday;
-  bool truncated_ = false;
-
 #if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
-public:
   /* With a U code. */
   const char *app_designator() const { return string(StringField::app_designator); }
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_GPS
-public:
   bool has_gps() const { return has_gps_; }
   /* Microdegrees, rounded half away from zero (§6.6). */
   int32_t lat_e6() const { return lat_e6_; }
   int32_t lon_e6() const { return lon_e6_; }
-
-private:
-  int32_t lat_e6_ = 0;
-  int32_t lon_e6_ = 0;
-  bool has_gps_ = false;
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
-public:
   bool has_timestamp() const { return has_timestamp_; }
   /* The sender's local time of day, as time since midnight. */
   std::chrono::minutes timestamp() const { return std::chrono::minutes(timestamp_); }
-
-private:
-  /* Minutes. std::chrono::minutes is 64 bits, which would pad Message. */
-  int32_t timestamp_ = 0;
-  bool has_timestamp_ = false;
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
-public:
   /* Lowercase, e.g. "de-at". */
   const char *language() const { return string(StringField::language); }
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
-public:
   /* Uppercase, at most callsign_max bytes. */
   const char *callsign() const { return string(StringField::callsign); }
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
-public:
   /* Lowercase, e.g. "base-camp". */
   const char *reference() const { return string(StringField::reference); }
 #endif
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_PAX
-public:
   /* Clamped at 2147483647. */
   int32_t pax() const { return pax_; }
-
-private:
-  int32_t pax_ = 0;
 #endif
 
 #if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
-public:
   /* With R03; clamped at 2147483647 minutes. */
   std::chrono::minutes duration() const { return std::chrono::minutes(duration_); }
-
-private:
-  int32_t duration_ = 0; /* minutes, as timestamp_ */
 #endif
 
 private:
@@ -271,6 +261,31 @@ private:
   const char *string(StringField field) const {
     return string_buffer_ + string_offsets_[static_cast<size_t>(field)];
   }
+
+  uint8_t code_count_ = 0;
+  std::array<Code, code_capacity> codes_ = {};
+  Severity severity_ = Severity::mayday;
+  bool truncated_ = false;
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
+  int32_t lat_e6_ = 0;
+  int32_t lon_e6_ = 0;
+  bool has_gps_ = false;
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
+  /* Minutes. std::chrono::minutes is 64 bits, which would pad Message. */
+  int32_t timestamp_ = 0;
+  bool has_timestamp_ = false;
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_PAX
+  int32_t pax_ = 0;
+#endif
+
+#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
+  int32_t duration_ = 0; /* minutes, as timestamp_ */
+#endif
 
   TextOffset string_offsets_[string_field_count] = {};
   TextOffset text_used_ = 0; /* bytes of string_buffer_ after string_buffer_[0] */
@@ -299,6 +314,9 @@ public:
   /* The string setters copy `text`, which must not point into this
    * Builder; "" clears a field. When the string fields would not fit in the
    * message together, encode() returns too_long. */
+
+  /* The receiver decodes conventions in the tail too: a tail of
+   * "2pax at 48.1,20.2" reads as a person count and a position. */
   void set_tail(const char *text);
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
