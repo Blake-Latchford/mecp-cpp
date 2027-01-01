@@ -323,9 +323,13 @@ void test_refusals() {
   Builder builder =
       message_with(static_cast<Severity>(4), "T05"); // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
   check_encode_result("refuse: severity 4", builder, EncodeResult::invalid_severity, "");
+  builder = Builder();
+  builder.add_code("T05");
+  check_encode_result("refuse: no severity", builder, EncodeResult::invalid_severity, "");
   builder = message_with(Severity::routine, "t05");
   check_encode_result("refuse: lowercase code", builder, EncodeResult::invalid_codes, "");
   builder = Builder();
+  builder.set_severity(Severity::routine);
   check_encode_result("refuse: no codes", builder, EncodeResult::invalid_codes, "");
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
   builder = message_with(Severity::routine, "T05");
@@ -458,6 +462,7 @@ void test_add_code() {
   builder.add_code("M011");
   check_encode_result("add_code: not three characters", builder, EncodeResult::invalid_codes, "");
   builder = Builder();
+  builder.set_severity(Severity::routine);
   for (size_t added = 0; added < mecp::code_capacity; added++)
     builder.add_code("M01");
   char encoded[mecp::max_bytes + 1] = {};
@@ -657,6 +662,8 @@ void test_helpers() {
   check(message.is_drill() && !message.is_beacon(), "helpers", "D02 is a drill");
   check(mecp::is_message("MECP/0/M01\r\n"), "helpers", "is_message");
   check(!mecp::is_message("SOS! help"), "helpers", "is_message on plain text");
+  check(!Message::decode("SOS! help", message) && message.severity() == Severity::none, "helpers",
+        "no severity after a refused decode");
   check(strcmp(mecp::protocol_version, "1.6.1") == 0, "helpers", "version");
 }
 

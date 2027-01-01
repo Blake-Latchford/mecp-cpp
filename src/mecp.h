@@ -100,7 +100,9 @@ constexpr size_t freetext_capacity = max_bytes - (sizeof("MECP/0/M01 ") - 1);
 constexpr size_t app_designator_max = 32;
 constexpr size_t callsign_max = 12;
 
-enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3 };
+/* none is the severity of an empty Message or Builder, which a refused
+ * decode() leaves; encode() returns invalid_severity for it. */
+enum class Severity : uint8_t { mayday = 0, urgent = 1, safety = 2, routine = 3, none = UINT8_MAX };
 
 template <int limit_degrees> class Coordinate {
 public:
@@ -264,7 +266,7 @@ private:
 
   uint8_t code_count_ = 0;
   std::array<Code, code_capacity> codes_ = {};
-  Severity severity_ = Severity::mayday;
+  Severity severity_ = Severity::none;
   bool truncated_ = false;
 
 #if MECP_CONVENTIONS >= MECP_THROUGH_GPS
