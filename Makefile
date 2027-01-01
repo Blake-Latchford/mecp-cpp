@@ -54,7 +54,7 @@ $(BUILD)/vectors.h: $(VECTORS) tools/gen_vectors.py | $(BUILD)
 
 # test_<MECP_CONVENTIONS>_<MECP_ENCODER>, for every level with and without
 # the encoder.
-LEVELS := 1 2 3 4 5 6 7 8 9
+LEVELS := 1 2 3
 TESTS  := $(foreach level,$(LEVELS),$(BUILD)/test_$(level)_1 $(BUILD)/test_$(level)_0)
 
 $(BUILD)/test_%: test/test_mecp.cpp $(SOURCES) $(BUILD)/vectors.h

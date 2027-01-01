@@ -78,16 +78,12 @@ bool is_prefix(const char *prefix, const char *text) {
   return strncmp(prefix, text, strlen(prefix)) == 0;
 }
 
-/* The last convention, in decode order, that the case decodes. */
-int last_convention(const Vector &vector) {
-  if (vector.duration) return MECP_ALL_CONVENTIONS;
-  if (vector.pax) return MECP_THROUGH_PAX;
-  if (vector.reference[0]) return MECP_THROUGH_REFERENCE;
-  if (vector.callsign[0]) return MECP_THROUGH_CALLSIGN;
-  if (vector.language[0]) return MECP_THROUGH_LANGUAGE;
-  if (vector.has_timestamp) return MECP_THROUGH_TIMESTAMP;
-  if (vector.has_gps) return MECP_THROUGH_GPS;
-  if (vector.app_designator[0]) return MECP_THROUGH_APP_DESIGNATOR;
+/* The lowest level that decodes every convention the case decodes. */
+int level_needed(const Vector &vector) {
+  if (vector.duration || vector.pax || vector.reference[0] || vector.callsign[0] || vector.language[0] ||
+      vector.has_timestamp)
+    return MECP_ALL_CONVENTIONS;
+  if (vector.has_gps || vector.app_designator[0]) return MECP_THROUGH_GPS;
   return MECP_CODES_ONLY;
 }
 
@@ -95,7 +91,7 @@ int last_convention(const Vector &vector) {
  * convention past MECP_CONVENTIONS stays in the tail, where earlier ones
  * have claimed what they decode. */
 const char *expected_tail(const Vector &vector) {
-  if (last_convention(vector) <= MECP_CONVENTIONS) return vector.tail;
+  if (level_needed(vector) <= MECP_CONVENTIONS) return vector.tail;
   if (MECP_CONVENTIONS == MECP_CODES_ONLY) return vector.codes_only_tail;
   return nullptr;
 }
@@ -122,33 +118,21 @@ void check_decode(const Vector &vector) {
   check(message.truncated() == truncated, vector.title, "truncated");
   check(!tail || (truncated ? is_prefix(message.tail(), tail) : strcmp(message.tail(), tail) == 0),
         vector.title, "tail");
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
-  check(strcmp(message.app_designator(), vector.app_designator) == 0, vector.title, "app designator");
-#endif
 #if DECODES(MECP_THROUGH_GPS)
+  check(strcmp(message.app_designator(), vector.app_designator) == 0, vector.title, "app designator");
   check(message.has_gps() == vector.has_gps &&
             (!vector.has_gps || (message.lat_e6() == vector.lat_e6 && message.lon_e6() == vector.lon_e6)),
         vector.title, "gps");
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
   check(message.has_timestamp() == vector.has_timestamp &&
             (!vector.has_timestamp ||
              message.timestamp() == std::chrono::hours(vector.hour) + std::chrono::minutes(vector.minute)),
         vector.title, "timestamp");
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
   check(strcmp(message.language(), vector.language) == 0, vector.title, "language");
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
   check(strcmp(message.callsign(), vector.callsign) == 0, vector.title, "callsign");
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
   check(strcmp(message.reference(), vector.reference) == 0, vector.title, "reference");
-#endif
-#if DECODES(MECP_THROUGH_PAX)
   check(message.pax() == vector.pax, vector.title, "pax");
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
   check(message.duration() == std::chrono::minutes(vector.duration), vector.title, "duration");
 #endif
 }
@@ -183,29 +167,17 @@ bool same_message(const Message &left, const Message &right) {
   sorted_codes(right, right_codes);
   same = left.severity() == right.severity() && left.code_count() == right.code_count() &&
          memcmp(left_codes, right_codes, sizeof left_codes) == 0 && strcmp(left.tail(), right.tail()) == 0;
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
-  same = same && strcmp(left.app_designator(), right.app_designator()) == 0;
-#endif
 #if DECODES(MECP_THROUGH_GPS)
+  same = same && strcmp(left.app_designator(), right.app_designator()) == 0;
   same = same && left.has_gps() == right.has_gps() && left.lat_e6() == right.lat_e6() &&
          left.lon_e6() == right.lon_e6();
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
-  same = same && left.has_timestamp() == right.has_timestamp() && left.timestamp() == right.timestamp();
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
-  same = same && strcmp(left.language(), right.language()) == 0;
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
-  same = same && strcmp(left.callsign(), right.callsign()) == 0;
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
-  same = same && strcmp(left.reference(), right.reference()) == 0;
-#endif
-#if DECODES(MECP_THROUGH_PAX)
-  same = same && left.pax() == right.pax();
-#endif
 #if DECODES(MECP_ALL_CONVENTIONS)
+  same = same && left.has_timestamp() == right.has_timestamp() && left.timestamp() == right.timestamp();
+  same = same && strcmp(left.language(), right.language()) == 0;
+  same = same && strcmp(left.callsign(), right.callsign()) == 0;
+  same = same && strcmp(left.reference(), right.reference()) == 0;
+  same = same && left.pax() == right.pax();
   same = same && left.duration() == right.duration();
 #endif
   return same;
@@ -230,31 +202,19 @@ void encoder_input(const Vector &vector, Builder &builder) {
     memcpy(three, code, 3);
     builder.add_code(three);
   }
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
-  builder.set_app_designator(vector.app_designator);
-#endif
 #if DECODES(MECP_THROUGH_GPS)
+  builder.set_app_designator(vector.app_designator);
   if (vector.has_gps)
     builder.set_gps(mecp::Latitude::from_microdegrees(vector.lat_e6),
                     mecp::Longitude::from_microdegrees(vector.lon_e6));
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
   if (vector.has_timestamp)
     builder.set_timestamp(std::chrono::hours(vector.hour) + std::chrono::minutes(vector.minute));
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
   builder.set_language(vector.language);
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
   builder.set_callsign(vector.callsign);
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
   builder.set_reference(vector.reference);
-#endif
-#if DECODES(MECP_THROUGH_PAX)
   builder.set_pax(vector.pax);
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
   builder.set_duration(std::chrono::minutes(vector.duration));
 #endif
   builder.set_tail(vector.tail);
@@ -273,7 +233,7 @@ void check_encode(const Vector &vector) {
   Message message;
   Builder builder;
   if (!vector.canonical) return;
-  if (last_convention(vector) > MECP_CONVENTIONS) {
+  if (level_needed(vector) > MECP_CONVENTIONS) {
     if (Message::decode(vector.input, message) && !message.truncated()) check_round_trip(vector, message);
     return;
   }
@@ -331,7 +291,7 @@ void test_refusals() {
   builder = Builder();
   builder.set_severity(Severity::routine);
   check_encode_result("refuse: no codes", builder, EncodeResult::invalid_codes, "");
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
   builder = message_with(Severity::routine, "T05");
   builder.set_app_designator("rem");
   check_encode_result("refuse: an app designator without a U code", builder,
@@ -340,8 +300,6 @@ void test_refusals() {
   builder.set_app_designator("Rem");
   check_encode_result("refuse: an app designator outside its encoding pattern", builder,
                       EncodeResult::invalid_app_designator, "");
-#endif
-#if DECODES(MECP_THROUGH_GPS)
   builder = message_with(Severity::routine, "T05");
   builder.set_gps(mecp::Latitude::from_microdegrees(95000000), mecp::Longitude::from_microdegrees(0));
   check_encode_result("refuse: a latitude out of range", builder, EncodeResult::invalid_gps, "");
@@ -349,14 +307,12 @@ void test_refusals() {
                   mecp::Longitude::from_degrees(std::numeric_limits<double>::quiet_NaN()));
   check_encode_result("refuse: a NaN longitude", builder, EncodeResult::invalid_gps, "");
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
   builder = message_with(Severity::routine, "T05");
   builder.set_timestamp(std::chrono::hours(24));
   check_encode_result("refuse: hour 24", builder, EncodeResult::invalid_timestamp, "");
   builder.set_timestamp(std::chrono::minutes(-1));
   check_encode_result("refuse: a time before midnight", builder, EncodeResult::invalid_timestamp, "");
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
   builder = message_with(Severity::routine, "T05");
   builder.set_language("DE_at");
   check_encode_result("set_language folds as decode does", builder, EncodeResult::encoded,
@@ -365,8 +321,6 @@ void test_refusals() {
   builder.set_language("english");
   check_encode_result("refuse: a language outside its encoding pattern", builder,
                       EncodeResult::invalid_language, "");
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
   builder = message_with(Severity::routine, "T05");
   builder.set_callsign("ab1cd");
   check_encode_result("set_callsign folds as decode does", builder, EncodeResult::encoded,
@@ -379,8 +333,6 @@ void test_refusals() {
   builder.set_callsign("ABCDEFGHIJKLM");
   check_encode_result("refuse: the first invalid field in canonical order", builder,
                       EncodeResult::invalid_language, "");
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
   builder = message_with(Severity::routine, "T05");
   builder.set_reference("Base_-Camp");
   check_encode_result("set_reference folds as decode does", builder, EncodeResult::encoded,
@@ -389,13 +341,9 @@ void test_refusals() {
   builder.set_reference("-hut");
   check_encode_result("refuse: a reference outside its encoding pattern", builder,
                       EncodeResult::invalid_reference, "");
-#endif
-#if DECODES(MECP_THROUGH_PAX)
   builder = message_with(Severity::routine, "T05");
   builder.set_pax(-1);
   check_encode_result("refuse: a negative person count", builder, EncodeResult::invalid_pax, "");
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
   builder = message_with(Severity::routine, "T05");
   builder.set_duration(std::chrono::minutes(45));
   check_encode_result("refuse: a duration without R03", builder, EncodeResult::invalid_duration, "");
@@ -482,7 +430,7 @@ void test_setters() {
   builder.set_tail("\302\240 help \t");
   check_encode_result("setters: tail trimmed at both ends", builder, EncodeResult::encoded,
                       "MECP/3/T05 help");
-#if DECODES(MECP_THROUGH_REFERENCE)
+#if DECODES(MECP_ALL_CONVENTIONS)
   builder.set_language("en");
   builder.set_reference("hut");
   builder.set_language("de-at");
@@ -536,11 +484,9 @@ void test_gps_range() {
 }
 
 void test_clamping() {
-#if DECODES(MECP_THROUGH_PAX)
+#if DECODES(MECP_ALL_CONVENTIONS)
   check(decoded("MECP/1/S01 99999999999999999999pax").pax() == 2147483647, "clamp: pax", "pax");
   check(decoded("MECP/1/S01 2147483646pax").pax() == 2147483646, "clamp: just under the bound", "pax");
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
   check(decoded("MECP/2/R03 99999999999999999999min").duration() == std::chrono::minutes(2147483647),
         "clamp: minutes", "duration");
   check(decoded("MECP/2/R03 2147483647h").duration() == std::chrono::minutes(2147483647), "clamp: hours",
@@ -574,7 +520,7 @@ void test_truncation() {
   memset(text + 11, 'y', mecp::freetext_capacity - 5);
   copy_into(text, 11 + mecp::freetext_capacity - 5, " 4paxy");
   message = decoded(text);
-#if DECODES(MECP_THROUGH_PAX)
+#if DECODES(MECP_ALL_CONVENTIONS)
   check(message.truncated() && message.pax() == 0, "truncate: the cut is not the end of the text", "pax");
 #endif
   check(strlen(message.tail()) == mecp::freetext_capacity, "truncate: the cut is not the end of the text",

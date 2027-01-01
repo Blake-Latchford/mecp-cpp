@@ -65,14 +65,8 @@ A firmware that needs fewer conventions can build less. `MECP_CONVENTIONS` decod
 | `MECP_CONVENTIONS` | Decodes |
 |---|---|
 | `MECP_CODES_ONLY` | severity and codes |
-| `MECP_THROUGH_APP_DESIGNATOR` | the app designator, with a `U` code |
-| `MECP_THROUGH_GPS` | then the position |
-| `MECP_THROUGH_TIMESTAMP` | then the timestamp |
-| `MECP_THROUGH_LANGUAGE` | then the language |
-| `MECP_THROUGH_CALLSIGN` | then the callsign |
-| `MECP_THROUGH_REFERENCE` | then the reference |
-| `MECP_THROUGH_PAX` | then the person count |
-| `MECP_ALL_CONVENTIONS` (the default) | then the duration, with `R03` |
+| `MECP_THROUGH_GPS` | then the app designator, with a `U` code, and the position |
+| `MECP_ALL_CONVENTIONS` (the default) | then the timestamp, language, callsign, reference, person count, and the duration with `R03` |
 
 ## Memory
 

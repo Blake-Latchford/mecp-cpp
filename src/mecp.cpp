@@ -19,7 +19,7 @@ inline namespace MECP_LAYOUT {
 
 namespace {
 
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
 constexpr int32_t int32_limit = 2147483647;
 #endif
 
@@ -107,7 +107,7 @@ bool is_forbidden(uint32_t codepoint) {
 }
 
 #endif
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 struct CodepointRange {
   uint32_t low;
   uint32_t high;
@@ -139,13 +139,13 @@ bool is_upper(char character) {
   return character >= 'A' && character <= 'Z';
 }
 
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 bool is_lower(char character) {
   return character >= 'a' && character <= 'z';
 }
 
 #endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
+#if DECODES(MECP_ALL_CONVENTIONS)
 bool is_alpha(char character) {
   return is_upper(character) || is_lower(character);
 }
@@ -159,8 +159,6 @@ char to_lower(char character) {
   return is_upper(character) ? static_cast<char>(character - 'A' + 'a') : character;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
 char to_upper(char character) {
   return is_lower(character) ? static_cast<char>(character - 'a' + 'A') : character;
 }
@@ -202,7 +200,7 @@ const char *trim_trailing_whitespace(const char *start, const char *end) {
   return end;
 }
 
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
 int32_t clamp_digits(const char *text, const char *end) {
   int64_t value = 0;
   for (; text < end; text++) {
@@ -212,8 +210,6 @@ int32_t clamp_digits(const char *text, const char *end) {
   return static_cast<int32_t>(value);
 }
 
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
 int32_t clamp(int64_t value) {
   return value > int32_limit ? int32_limit : static_cast<int32_t>(value);
 }
@@ -283,7 +279,7 @@ struct Freetext {
   std::bitset<freetext_capacity> claimed{};
 };
 
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 struct Span {
   size_t start;
   size_t end;
@@ -310,39 +306,16 @@ bool right_boundary(const Freetext &freetext, size_t position) {
   return position == freetext.length ? freetext.ends_text : boundary_length(freetext, position) > 0;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_PAX)
-/* The character at position with claimed characters read as spaces (rule 6), for the
- * checks that look around a match. */
-char unclaimed(const Freetext &freetext, size_t position) {
-  return freetext.claimed[position] ? ' ' : freetext.text[position];
-}
-
-#endif
-#if DECODES(MECP_THROUGH_GPS)
 size_t digits(const Freetext &freetext, size_t position) {
   while (position < freetext.length && is_digit(freetext.text[position]))
     position++;
   return position;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_PAX)
-/* An ASCII case-insensitive match of lowercase `expected` at position; the end, or 0. */
-size_t word(const Freetext &freetext, size_t position, const char *expected) {
-  for (; *expected; expected++, position++)
-    if (position >= freetext.length || to_lower(freetext.text[position]) != *expected) return 0;
-  return position;
-}
-
-#endif
-#if DECODES(MECP_THROUGH_GPS)
 size_t optional_space(const Freetext &freetext, size_t position) {
   return position < freetext.length && freetext.text[position] == ' ' ? position + 1 : position;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
 bool set_token(const Freetext &freetext, Match &match, Span group, size_t end) {
   if (!right_boundary(freetext, end)) return false;
   match.group[0] = group;
@@ -368,8 +341,6 @@ bool app_designator_pattern(const Freetext &freetext, size_t position, Match &ma
   return set_token(freetext, match, Span{ position, end }, end);
 }
 
-#endif
-#if DECODES(MECP_THROUGH_GPS)
 /* [+-]?[0-9]+\.[0-9]+; the end, or 0. A digit run given back leaves a digit
  * next, never what must follow. */
 size_t decimal(const Freetext &freetext, size_t position) {
@@ -398,7 +369,20 @@ bool gps_pattern(const Freetext &freetext, size_t position, Match &match) {
 }
 
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
+/* The character at position with claimed characters read as spaces (rule 6), for the
+ * checks that look around a match. */
+char unclaimed(const Freetext &freetext, size_t position) {
+  return freetext.claimed[position] ? ' ' : freetext.text[position];
+}
+
+/* An ASCII case-insensitive match of lowercase `expected` at position; the end, or 0. */
+size_t word(const Freetext &freetext, size_t position, const char *expected) {
+  for (; *expected; expected++, position++)
+    if (position >= freetext.length || to_lower(freetext.text[position]) != *expected) return 0;
+  return position;
+}
+
 /* @([01]?[0-9]|2[0-3]):?([0-5][0-9]). Backtracking matters: the hour forms
  * are tried in regex order ([01][0-9], [0-9], 2[0-3]), each with the colon
  * taken and then skipped. */
@@ -434,8 +418,6 @@ bool timestamp_pattern(const Freetext &freetext, size_t position, Match &match) 
   return false;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
 /* @([A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*). Giving back a letter or a
  * subtag leaves a letter, digit, - or _ next, none of them B. */
 bool language_pattern(const Freetext &freetext, size_t position, Match &match) {
@@ -457,8 +439,6 @@ bool language_pattern(const Freetext &freetext, size_t position, Match &match) {
   return set_token(freetext, match, Span{ group, end }, end);
 }
 
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
 /* ~([A-Za-z0-9]+(?:/[A-Za-z0-9]+)*). Giving characters back leaves a letter,
  * digit or / next, none of them B. */
 bool callsign_pattern(const Freetext &freetext, size_t position, Match &match) {
@@ -477,8 +457,6 @@ bool callsign_pattern(const Freetext &freetext, size_t position, Match &match) {
   return set_token(freetext, match, Span{ group, end }, end);
 }
 
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
 /* #([A-Za-z0-9_-]+) */
 bool reference_pattern(const Freetext &freetext, size_t position, Match &match) {
   size_t group = 0;
@@ -491,8 +469,6 @@ bool reference_pattern(const Freetext &freetext, size_t position, Match &match) 
   return end > group && set_token(freetext, match, Span{ group, end }, end);
 }
 
-#endif
-#if DECODES(MECP_THROUGH_PAX)
 /* 0*([1-9][0-9]*) ?[Pp][Aa][Xx]. 0* must take every zero: [1-9] can't
  * match one. */
 bool pax_pattern(const Freetext &freetext, size_t position, Match &match) {
@@ -509,8 +485,6 @@ bool pax_pattern(const Freetext &freetext, size_t position, Match &match) {
   return end && set_token(freetext, match, Span{ group, group_end }, end);
 }
 
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
 /* (?:[Ee][Tt][Aa] ?)?. Skipping a matched ETA can't help: a digit must follow. */
 size_t optional_eta(const Freetext &freetext, size_t position) {
   size_t end = word(freetext, position, "eta");
@@ -585,7 +559,7 @@ bool bare_number_pattern(const Freetext &freetext, size_t position, Match &match
 }
 
 #endif
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 /* The leftmost match of (?:^|B)(?:pattern)(B|$) at or after `from` (rule 4).
  * ^ is the start of the freetext only. */
 bool search(const Freetext &freetext, Pattern pattern, size_t from, Match &match) {
@@ -635,8 +609,28 @@ bool decode_convention(Freetext &freetext, Pattern pattern, Valid valid, Match &
   return true;
 }
 
+/* Whether the decimal [cursor, end) is within ±limit, compared exactly from
+ * its digits (§6.1 GPS coordinates, Additional Validation). */
+bool within(const char *cursor, const char *end, int32_t limit) {
+  int32_t whole = 0;
+  if (*cursor == '+' || *cursor == '-') cursor++;
+  for (; *cursor != '.'; cursor++) {
+    whole = whole * 10 + (*cursor - '0');
+    if (whole > limit) return false;
+  }
+  if (whole < limit) return true;
+  for (cursor++; cursor < end; cursor++)
+    if (*cursor != '0') return false;
+  return true;
+}
+
+bool gps_valid(const Freetext &freetext, const Match &match, int) {
+  return within(freetext.text + match.group[0].start, freetext.text + match.group[0].end, 90) &&
+         within(freetext.text + match.group[1].start, freetext.text + match.group[1].end, 180);
+}
+
 #endif
-#if DECODES(MECP_THROUGH_PAX)
+#if DECODES(MECP_ALL_CONVENTIONS)
 /* Group 1 at position is the fractional part of a decimal: 1.5, 2,5. */
 bool is_decimal_fraction(const Freetext &freetext, size_t position) {
   return position >= 2 &&
@@ -665,36 +659,10 @@ bool is_colon_clock_minutes(const Freetext &freetext, size_t position, size_t en
   return tens == '0' || tens == '1' || (tens == '2' && units <= '3');
 }
 
-#endif
-#if DECODES(MECP_THROUGH_GPS)
-/* Whether the decimal [cursor, end) is within ±limit, compared exactly from
- * its digits (§6.1 GPS coordinates, Additional Validation). */
-bool within(const char *cursor, const char *end, int32_t limit) {
-  int32_t whole = 0;
-  if (*cursor == '+' || *cursor == '-') cursor++;
-  for (; *cursor != '.'; cursor++) {
-    whole = whole * 10 + (*cursor - '0');
-    if (whole > limit) return false;
-  }
-  if (whole < limit) return true;
-  for (cursor++; cursor < end; cursor++)
-    if (*cursor != '0') return false;
-  return true;
-}
-
-bool gps_valid(const Freetext &freetext, const Match &match, int) {
-  return within(freetext.text + match.group[0].start, freetext.text + match.group[0].end, 90) &&
-         within(freetext.text + match.group[1].start, freetext.text + match.group[1].end, 180);
-}
-
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
 bool callsign_valid(const Freetext &, const Match &match, int) {
   return match.group[0].end - match.group[0].start <= callsign_max;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
 /* The normalised reference matches #([a-z0-9]+(?:-[a-z0-9]+)*): it neither
  * starts nor ends with a separator once runs of them are one -. */
 bool reference_valid(const Freetext &freetext, const Match &match, int) {
@@ -703,16 +671,12 @@ bool reference_valid(const Freetext &freetext, const Match &match, int) {
   return first != '-' && first != '_' && last != '-' && last != '_';
 }
 
-#endif
-#if DECODES(MECP_THROUGH_PAX)
 /* The guards read the number with its leading zeros, which start the token. */
 bool pax_valid(const Freetext &freetext, const Match &match, int) {
   return !is_decimal_fraction(freetext, match.token.start) &&
          !is_colon_clock_minutes(freetext, match.token.start, match.group[0].end);
 }
 
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
 enum DurationKind { hours_minutes, hours, minutes, days, bare_number, duration_kinds };
 
 constexpr Pattern duration_patterns[duration_kinds] = {
@@ -770,7 +734,7 @@ bool decode_duration(Freetext &freetext, int32_t &minutes) {
 }
 
 #endif
-#if MECP_ENCODER || DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if MECP_ENCODER || DECODES(MECP_THROUGH_GPS)
 /* Writes the `length` bytes of `text` to `out` as a string field stores
  * them, and returns how many bytes it wrote, at most `length`. */
 using Fold = size_t (*)(const char *text, size_t length, char *out);
@@ -790,23 +754,19 @@ size_t trim_whitespace(const char *text, size_t length, char *out) {
 }
 
 #endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
+#if DECODES(MECP_ALL_CONVENTIONS)
 size_t fold_language(const char *text, size_t length, char *out) {
   for (size_t position = 0; position < length; position++)
     out[position] = text[position] == '_' ? '-' : to_lower(text[position]);
   return length;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
 size_t fold_callsign(const char *text, size_t length, char *out) {
   for (size_t position = 0; position < length; position++)
     out[position] = to_upper(text[position]);
   return length;
 }
 
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
 /* Lowercase, each run of - and _ one - (§6.6). */
 size_t fold_reference(const char *text, size_t length, char *out) {
   size_t folded = 0;
@@ -961,7 +921,7 @@ private:
   }
 #endif
 
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
   /* Group 1, folded, as `field`. Decoded strings come from different parts
    * of the freetext, so they fit; one that didn't would be left out, with
    * `truncated` set. */
@@ -1015,14 +975,10 @@ private:
   }
 
   static void decode_freetext(Freetext &freetext, bool private_use, bool duration_scope, Message &message) {
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
     Match match = {};
     if (private_use && decode_convention(freetext, app_designator_pattern, nullptr, match))
       copy_group(freetext, match, message, Field::app_designator, copy_text);
-#else
-    (void)private_use;
-#endif
-#if DECODES(MECP_THROUGH_GPS)
     if (decode_convention(freetext, gps_pattern, gps_valid, match)) {
       message.has_gps_ = true;
       message.lat_e6_ =
@@ -1030,32 +986,24 @@ private:
       message.lon_e6_ =
           microdegrees(freetext.text + match.group[1].start, freetext.text + match.group[1].end);
     }
+#else
+    (void)private_use;
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
     if (decode_convention(freetext, timestamp_pattern, nullptr, match)) {
       message.has_timestamp_ = true;
       message.timestamp_ =
           60 * clamp_digits(freetext.text + match.group[0].start, freetext.text + match.group[0].end) +
           clamp_digits(freetext.text + match.group[1].start, freetext.text + match.group[1].end);
     }
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
     if (decode_convention(freetext, language_pattern, nullptr, match))
       copy_group(freetext, match, message, Field::language, fold_language);
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
     if (decode_convention(freetext, callsign_pattern, callsign_valid, match))
       copy_group(freetext, match, message, Field::callsign, fold_callsign);
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
     if (decode_convention(freetext, reference_pattern, reference_valid, match))
       copy_group(freetext, match, message, Field::reference, fold_reference);
-#endif
-#if DECODES(MECP_THROUGH_PAX)
     if (decode_convention(freetext, pax_pattern, pax_valid, match))
       message.pax_ = clamp_digits(freetext.text + match.group[0].start, freetext.text + match.group[0].end);
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
     if (duration_scope) decode_duration(freetext, message.duration_);
 #else
     (void)duration_scope;
@@ -1096,25 +1044,21 @@ void Builder::set_tail(const char *text) {
   set_string(Message::StringField::tail, text, trim_whitespace);
 }
 
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 void Builder::set_app_designator(const char *text) {
   set_string(Message::StringField::app_designator, text, copy_text);
 }
 #endif
 
-#if DECODES(MECP_THROUGH_LANGUAGE)
+#if DECODES(MECP_ALL_CONVENTIONS)
 void Builder::set_language(const char *text) {
   set_string(Message::StringField::language, text, fold_language);
 }
-#endif
 
-#if DECODES(MECP_THROUGH_CALLSIGN)
 void Builder::set_callsign(const char *text) {
   set_string(Message::StringField::callsign, text, fold_callsign);
 }
-#endif
 
-#if DECODES(MECP_THROUGH_REFERENCE)
 void Builder::set_reference(const char *text) {
   set_string(Message::StringField::reference, text, fold_reference);
 }
@@ -1169,7 +1113,7 @@ private:
   bool overflow = false;
 };
 
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 /* The string is empty or matches `encodes`. */
 bool string_encodes(const char *text, bool (*encodes)(const char *text, size_t length)) {
   return !text[0] || encodes(text, strlen(text));
@@ -1182,9 +1126,7 @@ bool app_designator_encodes(const char *text, size_t length) {
     if (!is_lower(text[position]) && !is_digit(text[position]) && text[position] != '-') return false;
   return true;
 }
-#endif
 
-#if DECODES(MECP_THROUGH_GPS)
 /* §6.6: no +, no leading zeros, trailing fractional zeros dropped with one
  * kept, no - on zero. */
 void put_coordinate(Writer &writer, int32_t microdegrees_value) {
@@ -1203,16 +1145,14 @@ void put_coordinate(Writer &writer, int32_t microdegrees_value) {
 }
 #endif
 
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
 void put_two_digits(Writer &writer, int value) {
   char pair[2] = {};
   pair[0] = static_cast<char>('0' + value / 10);
   pair[1] = static_cast<char>('0' + value % 10);
   writer.put(pair);
 }
-#endif
 
-#if DECODES(MECP_THROUGH_LANGUAGE)
 /* [a-z]{2,3}(?:-[a-z0-9]{2,8})* */
 bool language_encodes(const char *text, size_t length) {
   size_t position = 0;
@@ -1228,9 +1168,7 @@ bool language_encodes(const char *text, size_t length) {
   }
   return true;
 }
-#endif
 
-#if DECODES(MECP_THROUGH_CALLSIGN)
 /* [<class>]+(?:<separator>[<class>]+)*, where is_class() is the class. */
 bool separated_runs(const char *text, size_t length, char separator, bool (*is_class)(char)) {
   if (length == 0 || text[0] == separator || text[length - 1] == separator) return false;
@@ -1248,9 +1186,7 @@ bool is_upper_or_digit(char character) {
 bool callsign_encodes(const char *text, size_t length) {
   return length <= callsign_max && separated_runs(text, length, '/', is_upper_or_digit);
 }
-#endif
 
-#if DECODES(MECP_THROUGH_REFERENCE)
 bool is_lower_or_digit(char character) {
   return is_lower(character) || is_digit(character);
 }
@@ -1259,9 +1195,7 @@ bool is_lower_or_digit(char character) {
 bool reference_encodes(const char *text, size_t length) {
   return separated_runs(text, length, '-', is_lower_or_digit);
 }
-#endif
 
-#if DECODES(MECP_ALL_CONVENTIONS)
 void put_duration(Writer &writer, std::chrono::minutes duration) {
   uint32_t value = static_cast<uint32_t>(duration.count());
   if (value % 1440 == 0) {
@@ -1290,33 +1224,21 @@ EncodeResult check_fields(const Message &message) {
   if (static_cast<unsigned>(message.severity()) > static_cast<unsigned>(Severity::routine))
     return EncodeResult::invalid_severity;
   if (!codes_encode(message)) return EncodeResult::invalid_codes;
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
   if (!string_encodes(message.app_designator(), app_designator_encodes))
     return EncodeResult::invalid_app_designator;
-#endif
-#if DECODES(MECP_THROUGH_GPS)
   if (message.has_gps() && (message.lat_e6() < -90000000 || message.lat_e6() > 90000000 ||
                             message.lon_e6() < -180000000 || message.lon_e6() > 180000000))
     return EncodeResult::invalid_gps;
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
   if (message.has_timestamp() &&
       (message.timestamp() < std::chrono::minutes::zero() || message.timestamp() >= std::chrono::hours(24)))
     return EncodeResult::invalid_timestamp;
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
   if (!string_encodes(message.language(), language_encodes)) return EncodeResult::invalid_language;
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
   if (!string_encodes(message.callsign(), callsign_encodes)) return EncodeResult::invalid_callsign;
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
   if (!string_encodes(message.reference(), reference_encodes)) return EncodeResult::invalid_reference;
-#endif
-#if DECODES(MECP_THROUGH_PAX)
   if (message.pax() < 0) return EncodeResult::invalid_pax;
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
   if (message.duration() < std::chrono::minutes::zero()) return EncodeResult::invalid_duration;
 #endif
   return EncodeResult::encoded;
@@ -1328,7 +1250,7 @@ void put_code(Writer &writer, Code code) {
   writer.put(text);
 }
 
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 /* Writes a string field with its prefix, when it is set. */
 void put_field(Writer &writer, const char *prefix, const char *field) {
   if (!field[0]) return;
@@ -1367,10 +1289,8 @@ EncodeResult assemble(const Message &message, Writer &writer) {
     if (index) writer.put(" ");
     put_code(writer, message.code(index));
   }
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
-  put_field(writer, " ", message.app_designator());
-#endif
 #if DECODES(MECP_THROUGH_GPS)
+  put_field(writer, " ", message.app_designator());
   if (message.has_gps()) {
     writer.put(" ");
     put_coordinate(writer, message.lat_e6());
@@ -1378,31 +1298,21 @@ EncodeResult assemble(const Message &message, Writer &writer) {
     put_coordinate(writer, message.lon_e6());
   }
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
   if (message.has_timestamp()) {
     writer.put(" @");
     put_two_digits(writer, static_cast<int>(
                                std::chrono::duration_cast<std::chrono::hours>(message.timestamp()).count()));
     put_two_digits(writer, static_cast<int>((message.timestamp() % std::chrono::hours(1)).count()));
   }
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
   put_field(writer, " @", message.language());
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
   put_field(writer, " ~", message.callsign());
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
   put_field(writer, " #", message.reference());
-#endif
-#if DECODES(MECP_THROUGH_PAX)
   if (message.pax()) {
     writer.put(" ");
     writer.put_number(static_cast<uint32_t>(message.pax()));
     writer.put("pax");
   }
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
   if (message.duration() != std::chrono::minutes::zero()) {
     writer.put(" ");
     put_duration(writer, message.duration());
@@ -1418,7 +1328,7 @@ EncodeResult assemble(const Message &message, Writer &writer) {
   return EncodeResult::encoded;
 }
 
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
 /* A given string field is empty or decoded unchanged. */
 bool same_field(const char *given, const char *decoded) {
   return !given[0] || strcmp(given, decoded) == 0;
@@ -1429,32 +1339,20 @@ bool same_field(const char *given, const char *decoded) {
 EncodeResult check_decoded(const Message &given, const Message &decoded) {
   (void)given;
   (void)decoded;
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if DECODES(MECP_THROUGH_GPS)
   if (!same_field(given.app_designator(), decoded.app_designator()))
     return EncodeResult::invalid_app_designator;
-#endif
-#if DECODES(MECP_THROUGH_GPS)
   if (given.has_gps() &&
       (!decoded.has_gps() || given.lat_e6() != decoded.lat_e6() || given.lon_e6() != decoded.lon_e6()))
     return EncodeResult::invalid_gps;
 #endif
-#if DECODES(MECP_THROUGH_TIMESTAMP)
+#if DECODES(MECP_ALL_CONVENTIONS)
   if (given.has_timestamp() && (!decoded.has_timestamp() || given.timestamp() != decoded.timestamp()))
     return EncodeResult::invalid_timestamp;
-#endif
-#if DECODES(MECP_THROUGH_LANGUAGE)
   if (!same_field(given.language(), decoded.language())) return EncodeResult::invalid_language;
-#endif
-#if DECODES(MECP_THROUGH_CALLSIGN)
   if (!same_field(given.callsign(), decoded.callsign())) return EncodeResult::invalid_callsign;
-#endif
-#if DECODES(MECP_THROUGH_REFERENCE)
   if (!same_field(given.reference(), decoded.reference())) return EncodeResult::invalid_reference;
-#endif
-#if DECODES(MECP_THROUGH_PAX)
   if (given.pax() && given.pax() != decoded.pax()) return EncodeResult::invalid_pax;
-#endif
-#if DECODES(MECP_ALL_CONVENTIONS)
   if (given.duration() != std::chrono::minutes::zero() && given.duration() != decoded.duration())
     return EncodeResult::invalid_duration;
 #endif
