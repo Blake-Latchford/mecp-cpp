@@ -294,12 +294,12 @@ private:
 
 #if MECP_ENCODER
 /* The fields of a message to encode. Builder() is an empty message;
- * Builder(message) starts from a decoded one. set_language(),
- * set_callsign() and set_reference() fold case and separators as decode
- * does. The setters other than add_code() don't check a value against its
- * encoding pattern; encode() does. A setter that refuses its value leaves
- * the field unchanged, and encode() then fails, however later setters
- * fare. */
+ * Builder(message) starts from a decoded one. set_tail() trims whitespace
+ * from both ends; set_language(), set_callsign() and set_reference() fold
+ * case and separators as decode does. The setters other than add_code()
+ * don't check a value against its encoding pattern; encode() does. A setter
+ * that refuses its value leaves the field unchanged, and encode() then
+ * fails, however later setters fare. */
 class Builder {
 public:
   Builder() = default;

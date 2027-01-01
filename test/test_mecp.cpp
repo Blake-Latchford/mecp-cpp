@@ -471,6 +471,12 @@ void test_setters() {
   char tail[mecp::freetext_capacity + 6] = {};
   builder.set_tail("help");
   check_encode_result("setters: tail", builder, EncodeResult::encoded, "MECP/3/T05 help");
+  builder.set_tail(" ");
+  check_encode_result("setters: a tail of whitespace clears it", builder, EncodeResult::encoded,
+                      "MECP/3/T05");
+  builder.set_tail("\302\240 help \t");
+  check_encode_result("setters: tail trimmed at both ends", builder, EncodeResult::encoded,
+                      "MECP/3/T05 help");
 #if DECODES(MECP_THROUGH_REFERENCE)
   builder.set_language("en");
   builder.set_reference("hut");

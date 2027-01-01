@@ -190,6 +190,18 @@ const char *skip_whitespace(const char *text, const char *end) {
   return text;
 }
 
+/* The end of [start, end) without its trailing whitespace. */
+const char *trim_trailing_whitespace(const char *start, const char *end) {
+  uint32_t codepoint = 0;
+  while (end > start) {
+    const char *previous = utf8_previous(start, end);
+    utf8_next(previous, end, codepoint);
+    if (!is_whitespace(codepoint)) break;
+    end = previous;
+  }
+  return end;
+}
+
 #if DECODES(MECP_THROUGH_TIMESTAMP)
 int32_t clamp_digits(const char *text, const char *end) {
   int64_t value = 0;
@@ -227,12 +239,7 @@ bool parse_envelope(const char *text, size_t length, Envelope &envelope) {
     end -= 2;
   else if (length >= 1 && (end[-1] == '\n' || end[-1] == '\r'))
     end -= 1;
-  while (end > text) {
-    const char *previous = utf8_previous(text, end);
-    utf8_next(previous, end, codepoint);
-    if (!is_whitespace(codepoint)) break;
-    end = previous;
-  }
+  end = trim_trailing_whitespace(text, end);
   if (end - text < 10 || memcmp(text, "MECP/", 5) != 0 || text[5] < '0' || text[5] > '3' || text[6] != '/' ||
       !is_code(text + 7, end))
     return false;
@@ -774,6 +781,15 @@ size_t copy_text(const char *text, size_t length, char *out) {
 }
 
 #endif
+#if MECP_ENCODER
+/* Freetext MUST NOT begin or end with a space (§6.1 Wire). Decoders skip
+ * whitespace at both ends, so trimming it never changes what they read. */
+size_t trim_whitespace(const char *text, size_t length, char *out) {
+  const char *start = skip_whitespace(text, text + length);
+  return copy_text(start, static_cast<size_t>(trim_trailing_whitespace(start, text + length) - start), out);
+}
+
+#endif
 #if DECODES(MECP_THROUGH_LANGUAGE)
 size_t fold_language(const char *text, size_t length, char *out) {
   for (size_t position = 0; position < length; position++)
@@ -1077,7 +1093,7 @@ void Builder::set_string(Message::StringField field, const char *text, Fold fold
 }
 
 void Builder::set_tail(const char *text) {
-  set_string(Message::StringField::tail, text, copy_text);
+  set_string(Message::StringField::tail, text, trim_whitespace);
 }
 
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
