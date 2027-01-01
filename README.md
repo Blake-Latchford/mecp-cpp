@@ -2,7 +2,7 @@
 
 [![Implements MECP](https://img.shields.io/endpoint?url=https%3A%2F%2Fblake-latchford.github.io%2Fmecp-cpp%2Fmecp.json)](https://github.com/mecp-org/MECP/releases)
 
-Encoder and decoder for [MECP](https://github.com/mecp-org/MECP) (Mesh Emergency Communication Protocol) v1.6.1 in C++11, for firmware. No heap, no stdio, no global state, no exceptions.
+Encoder and decoder for [MECP](https://github.com/mecp-org/MECP) (Mesh Emergency Communication Protocol) v1.6.0 in C++11, for firmware. No heap, no stdio, no global state, no exceptions.
 
 An MECP message is one line of at most 200 UTF-8 bytes: a severity, one or more codes, and optional freetext.
 
