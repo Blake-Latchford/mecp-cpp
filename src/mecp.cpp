@@ -1,11 +1,11 @@
 /* MECP encoder and decoder. See mecp.h.
  *
- * The library uses no regex engine, so each pattern of the MECP v1.6.0
+ * The library uses no regex engine, so each pattern of the MECP v1.6.1
  * freetext/patterns.json is matched by hand. Each matcher returns what the
  * regex would (leftmost-first, backtracking included); where backtracking
  * could change the result, its comment says why it can't or how it is done.
  * Text positions are byte offsets into UTF-8. Section references (§) are to
- * MECP v1.6.0.
+ * MECP v1.6.1.
  */
 #include "mecp.h"
 

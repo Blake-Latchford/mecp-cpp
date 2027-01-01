@@ -651,7 +651,7 @@ void test_helpers() {
   check(message.is_drill() && !message.is_beacon(), "helpers", "D02 is a drill");
   check(mecp::is_message("MECP/0/M01\r\n"), "helpers", "is_message");
   check(!mecp::is_message("SOS! help"), "helpers", "is_message on plain text");
-  check(strcmp(mecp::protocol_version, "1.6.0") == 0, "helpers", "version");
+  check(strcmp(mecp::protocol_version, "1.6.1") == 0, "helpers", "version");
 }
 
 } // namespace

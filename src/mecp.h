@@ -68,7 +68,7 @@
 namespace mecp {
 inline namespace MECP_LAYOUT {
 
-constexpr char protocol_version[] = "1.6.0";
+constexpr char protocol_version[] = "1.6.1";
 
 /* The most UTF-8 bytes a conforming message may have (§6.1 Wire). */
 constexpr size_t max_bytes = 200;
