@@ -667,6 +667,13 @@ void test_helpers() {
   check(strcmp(mecp::protocol_version, "1.6.1") == 0, "helpers", "version");
 }
 
+void test_code_index() {
+  Message message = decoded("MECP/3/T05");
+  for (size_t index : { message.code_count(), mecp::code_capacity, SIZE_MAX })
+    check(message.code(index).category == '\0' && message.code(index).number == 0, "code index",
+          "past code_count()");
+}
+
 } // namespace
 
 int main() {
@@ -690,6 +697,7 @@ int main() {
   test_invalid_utf8();
   test_helpers();
   test_coordinates();
+  test_code_index();
   printf("conventions %d, encoder %d: %zu vectors and the tests they don't reach: %d failures\n",
          MECP_CONVENTIONS, MECP_ENCODER, sizeof vectors / sizeof vectors[0], failures);
   return failures != 0;

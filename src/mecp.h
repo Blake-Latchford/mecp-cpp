@@ -180,8 +180,8 @@ public:
 
   Severity severity() const { return severity_; }
   size_t code_count() const { return code_count_; }
-  /* In message order; index below code_count(). */
-  Code code(size_t index) const { return codes_[index]; }
+  /* In message order. An index at or past code_count() gives {'\0', 0}. */
+  Code code(size_t index) const { return index < code_count_ ? codes_[index] : Code{}; }
   bool has_code(const char *wanted) const;
   bool is_drill() const { return has_code("D01") || has_code("D02"); }
   bool is_beacon() const { return has_code("B01"); }
