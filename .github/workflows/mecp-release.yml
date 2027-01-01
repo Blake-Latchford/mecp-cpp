@@ -186,7 +186,7 @@ jobs:
                with the body, then `EOF`; add `--draft` if `make test`, `make lint` or `make fuzz` still fails. Start the
                body with what still fails, with the failing output, and anything you are
                unsure of; then say briefly which MECP changes needed code changes and what you
-               changed. End it with "Written by Claude in ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}".
+               changed. Add no "Generated with Claude Code" line. End it with "Written by Claude in ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}".
 
       - name: Open the pull request if nothing else did
         if: always() && steps.vendor.outcome == 'success'
