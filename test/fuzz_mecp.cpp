@@ -34,7 +34,13 @@ void check_encode(const mecp::Message &message) {
   if (again.severity() != message.severity() || !has_codes_of(again, message)) abort();
   if (builder.encode(exact, length + 1) != mecp::EncodeResult::encoded || strcmp(exact, encoded) != 0)
     abort();
-  if (builder.encode(exact, length) != mecp::EncodeResult::too_long || exact[0] != '\0') abort();
+  mecp::EncodeResult shorter = builder.encode(exact, length);
+  if (!message.tail()[0]) {
+    if (shorter != mecp::EncodeResult::too_long || exact[0] != '\0') abort();
+  } else if (shorter != mecp::EncodeResult::truncated || strlen(exact) >= length ||
+             strncmp(exact, encoded, strlen(exact)) != 0 || !mecp::is_message(exact)) {
+    abort();
+  }
 }
 } // namespace
 

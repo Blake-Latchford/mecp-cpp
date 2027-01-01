@@ -216,6 +216,8 @@ void check_encoded(const Vector &vector, const Builder &builder, const char *wha
   EncodeResult result = builder.encode(buffer, sizeof buffer);
   if (vector.transmittable)
     check(result == EncodeResult::encoded && strcmp(buffer, vector.canonical) == 0, vector.title, what);
+  else if (result == EncodeResult::truncated) /* §6.1 Encoders: refuse or cut the freetext */
+    check(strncmp(buffer, vector.canonical, strlen(buffer)) == 0, vector.title, what);
   else
     check(result != EncodeResult::encoded && buffer[0] == '\0', vector.title, what);
 }
@@ -297,6 +299,16 @@ void check_encode_result(const char *title, const Builder &builder, EncodeResult
   check(strcmp(buffer, expected_text) == 0, title, "message");
 }
 
+/* `prefix`, then `count` x's. */
+const char *expected_cut(const char *prefix, size_t count) {
+  static char expected[mecp::max_bytes + 1] = {};
+  size_t length = strlen(prefix);
+  memset(expected, 0, sizeof expected);
+  memcpy(expected, prefix, length + 1);
+  memset(expected + length, 'x', count);
+  return expected;
+}
+
 void test_buffer_sizes() {
   Builder builder = message_with(Severity::routine, "T05");
   char buffer[400] = {};
@@ -314,7 +326,7 @@ void test_buffer_sizes() {
         "buffer: a larger buffer still stops at 200 bytes", "200 bytes");
   tail[189] = 'x';
   builder.set_tail(tail);
-  check(builder.encode(buffer, sizeof buffer) == EncodeResult::too_long && buffer[0] == '\0',
+  check(builder.encode(buffer, sizeof buffer) == EncodeResult::truncated && strcmp(buffer, "MECP/3/T05") == 0,
         "buffer: a larger buffer still stops at 200 bytes", "201 bytes");
 }
 
@@ -495,16 +507,27 @@ void test_setters() {
   memset(tail, 0, sizeof tail);
 #endif
   /* Longer than the shared buffer. */
-  builder = message_with(Severity::routine, "T05");
+#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+  builder = message_with(Severity::routine, "U01");
   memset(tail, 'x', mecp::freetext_capacity + 5);
-  builder.set_tail(tail);
+  builder.set_app_designator(tail);
   check_encode_result("setters: one that doesn't fit", builder, EncodeResult::too_long, "");
   builder.set_tail("help");
   check_encode_result("setters: a later setter keeps the failure", builder, EncodeResult::too_long, "");
+#endif
+  builder = message_with(Severity::routine, "T05");
+  memset(tail, 'x', mecp::freetext_capacity + 5);
+  tail[100] = ' ';
+  builder.set_tail(tail);
+  check_encode_result("setters: a tail longer than the shared buffer is cut", builder,
+                      EncodeResult::truncated, expected_cut("MECP/3/T05 ", 100));
+  builder.set_tail("help");
+  check_encode_result("setters: a new tail replaces a cut one", builder, EncodeResult::encoded,
+                      "MECP/3/T05 help");
 }
 
-/* encode() doesn't collapse the tail's whitespace, so the tail must fit as
- * given. */
+/* encode() doesn't collapse the tail's whitespace, so a tail that fits only
+ * once collapsed is cut. */
 void test_draft_must_fit() {
   Builder builder = message_with(Severity::routine, "T05");
   char tail[mecp::freetext_capacity + 2] = {};
@@ -513,9 +536,54 @@ void test_draft_must_fit() {
   tail[0] = 'a';
   tail[mecp::freetext_capacity] = 'b';
   builder.set_tail(tail);
-  check_encode_result("encode: collapsing whitespace would make it fit", builder, EncodeResult::too_long, "");
+  check_encode_result("encode: collapsing whitespace would make it fit", builder, EncodeResult::truncated,
+                      "MECP/3/T05 a");
   builder.set_tail("a   b");
   check_encode_result("encode: whitespace kept", builder, EncodeResult::encoded, "MECP/3/T05 a   b");
+}
+
+/* 190 bytes of tail, one more than fits after "MECP/3/T05 ". */
+void test_tail_truncation() {
+  Builder builder = message_with(Severity::routine, "T05");
+  char tail[mecp::max_bytes] = {};
+  char buffer[17] = {};
+
+  memset(tail, 'x', 190);
+  memset(tail + 90, ' ', 2);
+  builder.set_tail(tail);
+  check_encode_result("truncate: before a run of spaces", builder, EncodeResult::truncated,
+                      expected_cut("MECP/3/T05 ", 90));
+  memcpy(tail + 88, "\330\200 ", 3);
+  builder.set_tail(tail);
+  check_encode_result("truncate: not after U+0600, a Prepend character", builder, EncodeResult::truncated,
+                      "MECP/3/T05");
+  memset(tail, 'x', 190);
+  tail[90] = ' ';
+  memset(tail + 91, '\377', 33);
+  tail[124] = '\0';
+  builder.set_tail(tail);
+  check_encode_result("truncate: an invalid byte counts as U+FFFD", builder, EncodeResult::truncated,
+                      expected_cut("MECP/3/T05 ", 90));
+  memset(tail, 'x', 193);
+  tail[100] = ' ';
+  memcpy(tail + 193, "\n", 2);
+  builder.set_tail(tail);
+  check_encode_result("truncate: refuse a line break past the cut", builder,
+                      EncodeResult::forbidden_character, "");
+
+  builder = message_with(Severity::routine, "T05");
+  builder.set_tail("help me");
+  check(builder.encode(buffer, 16) == EncodeResult::truncated && strcmp(buffer, "MECP/3/T05 help") == 0,
+        "truncate: to the buffer", "result");
+#if DECODES(MECP_THROUGH_CALLSIGN)
+  memset(tail, 'x', 190);
+  tail[100] = ' ';
+  tail[190] = '\0';
+  builder.set_tail(tail);
+  builder.set_callsign("AB1CD");
+  check_encode_result("truncate: the tail gives way to a later setter", builder, EncodeResult::truncated,
+                      expected_cut("MECP/3/T05 ~AB1CD ", 100));
+#endif
 }
 #endif
 
@@ -676,6 +744,7 @@ int main() {
   test_add_code();
   test_setters();
   test_draft_must_fit();
+  test_tail_truncation();
 #endif
   test_gps_range();
   test_clamping();

@@ -134,7 +134,8 @@ using Longitude = Coordinate<180>;
 #if MECP_ENCODER
 enum class EncodeResult : uint8_t {
   encoded = 0,
-  too_long,            /* over the buffer or max_bytes */
+  truncated,           /* encoded, with the tail cut to fit (§6.1 Encoders) */
+  too_long,            /* over the buffer or max_bytes, even without the tail */
   forbidden_character, /* a line break, U+FEFF or non-space whitespace */
   /* A field outside its encoding pattern (§6.1), or one that would not
    * decode as given: an app designator without a U code, a duration
@@ -299,7 +300,11 @@ private:
  * case and separators as decode does. The setters other than add_code()
  * don't check a value against its encoding pattern; encode() does. A setter
  * that refuses its value leaves the field unchanged, and encode() then
- * fails, however later setters fare. */
+ * fails, however later setters fare.
+ *
+ * A tail too long for the message, or for the Builder beside the other
+ * string fields, is cut before a space, or left out when no space fits;
+ * encode() then returns truncated. */
 class Builder {
 public:
   Builder() = default;
@@ -312,8 +317,8 @@ public:
   void add_code(const char *code);
 
   /* The string setters copy `text`, which must not point into this
-   * Builder; "" clears a field. When the string fields would not fit in the
-   * message together, encode() returns too_long. */
+   * Builder; "" clears a field. When the string fields other than the tail
+   * would not fit in the message together, encode() returns too_long. */
 
   /* The receiver decodes conventions in the tail too: a tail of
    * "2pax at 48.1,20.2" reads as a person count and a position. */
@@ -362,12 +367,12 @@ public:
 #endif
 
   /* Writes the codes in ascending order, then the conventions in §6.1
-   * rule 5 order, then the tail as given. `buffer` is guaranteed to be null
-   * terminated. */
+   * rule 5 order, then the tail, cut when it doesn't fit. `buffer` is
+   * guaranteed to be null terminated. */
   EncodeResult encode(char *buffer, size_t buffer_size) const;
 
 private:
-  void set_string(Message::StringField field, const char *text,
+  void set_string(Message::StringField field, const char *text, size_t length,
                   size_t (*fold)(const char *text, size_t length, char *out));
 
   /* A value outside int32_t is stored as -1, which encode() refuses. */
@@ -379,6 +384,7 @@ private:
 
   Message draft;
   EncodeResult failure = EncodeResult::encoded;
+  bool tail_truncated = false;
 };
 #endif
 

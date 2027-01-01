@@ -107,12 +107,20 @@ bool is_forbidden(uint32_t codepoint) {
 }
 
 #endif
-#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
+#if MECP_ENCODER || DECODES(MECP_THROUGH_APP_DESIGNATOR)
 struct CodepointRange {
   uint32_t low;
   uint32_t high;
 };
 
+template <size_t count> bool in_ranges(uint32_t codepoint, const CodepointRange (&ranges)[count]) {
+  for (const CodepointRange &range : ranges)
+    if (codepoint >= range.low && codepoint <= range.high) return true;
+  return false;
+}
+
+#endif
+#if DECODES(MECP_THROUGH_APP_DESIGNATOR)
 /* Boundary class B, §6.1 rule 4. */
 constexpr CodepointRange boundary[] = {
   { 0x0009, 0x000A }, { 0x000C, 0x000D }, { 0x0020, 0x0022 }, { 0x0027, 0x0029 }, { 0x002C, 0x002C },
@@ -125,9 +133,7 @@ constexpr CodepointRange boundary[] = {
 };
 
 bool is_boundary(uint32_t codepoint) {
-  for (const CodepointRange &range : boundary)
-    if (codepoint >= range.low && codepoint <= range.high) return true;
-  return false;
+  return in_ranges(codepoint, boundary);
 }
 
 #endif
@@ -782,11 +788,47 @@ size_t copy_text(const char *text, size_t length, char *out) {
 
 #endif
 #if MECP_ENCODER
-/* Freetext MUST NOT begin or end with a space (§6.1 Wire). Decoders skip
- * whitespace at both ends, so trimming it never changes what they read. */
-size_t trim_whitespace(const char *text, size_t length, char *out) {
-  const char *start = skip_whitespace(text, text + length);
-  return copy_text(start, static_cast<size_t>(trim_trailing_whitespace(start, text + length) - start), out);
+bool has_forbidden(const char *text, const char *end) {
+  uint32_t codepoint = 0;
+  while (text < end) {
+    text += utf8_next(text, end, codepoint);
+    if (is_forbidden(codepoint)) return true;
+  }
+  return false;
+}
+
+/* Grapheme_Cluster_Break=Prepend, Unicode 18.0. */
+constexpr CodepointRange prepend[] = {
+  { 0x0600, 0x0605 },   { 0x06DD, 0x06DD },   { 0x070F, 0x070F },   { 0x0890, 0x0891 },
+  { 0x08E2, 0x08E2 },   { 0x0D4E, 0x0D4E },   { 0x110BD, 0x110BD }, { 0x110CD, 0x110CD },
+  { 0x111C2, 0x111C3 }, { 0x113D1, 0x113D1 }, { 0x1193F, 0x1193F }, { 0x11941, 0x11941 },
+  { 0x11A84, 0x11A89 }, { 0x11D46, 0x11D46 }, { 0x11F02, 0x11F02 },
+};
+
+bool is_invalid_byte(uint32_t codepoint, size_t length) {
+  return codepoint == 0xFFFD && length == 1;
+}
+
+/* Where to end [tail, end) so that it takes at most `room` bytes written
+ * out, invalid bytes as U+FFFD: at `end` when it fits, else before the last
+ * space that fits, or at `tail`. A grapheme cluster always
+ * ends before a space unless a Prepend character comes first (UAX #29
+ * GB9b), and the freetext must not end with a space (§6.1 Wire). */
+const char *tail_cut(const char *tail, const char *end, size_t room) {
+  size_t written = 0;
+  const char *cut = tail;
+  uint32_t previous = ' ';
+  for (const char *cursor = tail; cursor < end;) {
+    uint32_t codepoint = 0;
+    size_t size = utf8_next(cursor, end, codepoint);
+    size_t written_size = is_invalid_byte(codepoint, size) ? 3 : size;
+    if (codepoint == ' ' && previous != ' ' && !in_ranges(previous, prepend)) cut = cursor;
+    if (written_size > room - written) return cut;
+    written += written_size;
+    cursor += size;
+    previous = codepoint;
+  }
+  return end;
 }
 
 #endif
@@ -900,11 +942,20 @@ public:
     return true;
   }
 
-  static bool set(Message &message, Field field, const char *text, Fold fold) {
-    size_t length = strlen(text);
-    size_t old_size =
-        offset(message, field) ? strlen(message.string_buffer_ + offset(message, field)) + 1 : 0;
-    if (length > 0 && length + 1 > free_bytes(message) + old_size) return false;
+  /* Stores `length` bytes of `text`, folded, as `field`; false when it
+   * doesn't fit. The tail is cut to fit, and to make room for the other
+   * fields, setting `tail_truncated`. */
+  static bool set(Message &message, Field field, const char *text, size_t length, Fold fold,
+                  bool &tail_truncated) {
+    size_t old_size = stored_size(message, field);
+    size_t room = free_bytes(message) + old_size;
+    if (length > 0 && length + 1 > room) {
+      if (field == Field::tail)
+        length = room > 0 ? static_cast<size_t>(tail_cut(text, text + length, room - 1) - text) : 0;
+      else if (!shrink_tail(message, length + 1 - room))
+        return false;
+      tail_truncated = true;
+    }
     remove(message, field, old_size);
     if (length > 0) keep(message, field, fold(text, length, space(message, length)));
     return true;
@@ -947,17 +998,41 @@ private:
   }
 
 #if MECP_ENCODER
-  /* Removes the `size` bytes of `field`, NUL included, and moves the strings
-   * after it down. */
-  static void remove(Message &message, Field field, size_t size) {
-    size_t start = offset(message, field);
+  /* The bytes `field` takes, NUL included. */
+  static size_t stored_size(Message &message, Field field) {
+    return offset(message, field) ? strlen(message.string_buffer_ + offset(message, field)) + 1 : 0;
+  }
+
+  /* Removes `size` bytes at `start` and moves the strings after them down. */
+  static void erase(Message &message, size_t start, size_t size) {
     size_t end = 1u + message.text_used_;
-    if (size == 0) return;
     memmove(message.string_buffer_ + start, message.string_buffer_ + start + size, end - start - size);
     for (Message::TextOffset &other : message.string_offsets_)
       if (other > start) other = static_cast<Message::TextOffset>(other - size);
     message.text_used_ = static_cast<Message::TextOffset>(message.text_used_ - size);
+  }
+
+  /* Removes the `size` bytes of `field`, NUL included. */
+  static void remove(Message &message, Field field, size_t size) {
+    if (size == 0) return;
+    erase(message, offset(message, field), size);
     offset(message, field) = 0;
+  }
+
+  /* Cuts the tail as tail_cut() does, or removes it, to free `needed`
+   * bytes; false when even removing it wouldn't. */
+  static bool shrink_tail(Message &message, size_t needed) {
+    size_t size = stored_size(message, Field::tail);
+    const char *tail = message.string_buffer_ + offset(message, Field::tail);
+    size_t kept = 0;
+    if (size == 0 || size < needed) return false;
+    if (needed < size - 1)
+      kept = static_cast<size_t>(tail_cut(tail, tail + size - 1, size - 1 - needed) - tail);
+    if (kept == 0)
+      remove(message, Field::tail, size);
+    else
+      erase(message, offset(message, Field::tail) + kept, size - 1 - kept);
+    return true;
   }
 #endif
 
@@ -1087,36 +1162,48 @@ void Builder::add_code(const char *code) {
 }
 
 /* The string fields don't fit together only in a message over max_bytes. */
-void Builder::set_string(Message::StringField field, const char *text, Fold fold) {
-  if (!MessageWriter::set(draft, field, text, fold) && failure == EncodeResult::encoded)
+void Builder::set_string(Message::StringField field, const char *text, size_t length, Fold fold) {
+  if (!MessageWriter::set(draft, field, text, length, fold, tail_truncated) &&
+      failure == EncodeResult::encoded)
     failure = EncodeResult::too_long;
 }
 
+/* Freetext MUST NOT begin or end with a space (§6.1 Wire). Decoders skip
+ * whitespace at both ends, so trimming it never changes what they read. A
+ * forbidden character is refused even where the tail would be cut, so
+ * whether it is refused doesn't depend on the other fields. */
 void Builder::set_tail(const char *text) {
-  set_string(Message::StringField::tail, text, trim_whitespace);
+  const char *start = skip_whitespace(text, text + strlen(text));
+  const char *end = trim_trailing_whitespace(start, start + strlen(start));
+  if (has_forbidden(start, end)) {
+    if (failure == EncodeResult::encoded) failure = EncodeResult::forbidden_character;
+    return;
+  }
+  tail_truncated = false;
+  set_string(Message::StringField::tail, start, static_cast<size_t>(end - start), copy_text);
 }
 
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
 void Builder::set_app_designator(const char *text) {
-  set_string(Message::StringField::app_designator, text, copy_text);
+  set_string(Message::StringField::app_designator, text, strlen(text), copy_text);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_LANGUAGE)
 void Builder::set_language(const char *text) {
-  set_string(Message::StringField::language, text, fold_language);
+  set_string(Message::StringField::language, text, strlen(text), fold_language);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_CALLSIGN)
 void Builder::set_callsign(const char *text) {
-  set_string(Message::StringField::callsign, text, fold_callsign);
+  set_string(Message::StringField::callsign, text, strlen(text), fold_callsign);
 }
 #endif
 
 #if DECODES(MECP_THROUGH_REFERENCE)
 void Builder::set_reference(const char *text) {
-  set_string(Message::StringField::reference, text, fold_reference);
+  set_string(Message::StringField::reference, text, strlen(text), fold_reference);
 }
 #endif
 #endif
@@ -1161,6 +1248,7 @@ public:
   const char *text() const { return buffer; }
   size_t length() const { return length_written; }
   bool overflowed() const { return overflow; }
+  size_t room() const { return overflow ? 0 : capacity - length_written; }
 
 private:
   char *buffer;
@@ -1319,6 +1407,9 @@ EncodeResult check_fields(const Message &message) {
 #if DECODES(MECP_ALL_CONVENTIONS)
   if (message.duration() < std::chrono::minutes::zero()) return EncodeResult::invalid_duration;
 #endif
+  /* Every other field is ASCII from its encoding pattern. */
+  if (has_forbidden(message.tail(), message.tail() + strlen(message.tail())))
+    return EncodeResult::forbidden_character;
   return EncodeResult::encoded;
 }
 
@@ -1337,21 +1428,24 @@ void put_field(Writer &writer, const char *prefix, const char *field) {
 }
 #endif
 
-/* A byte that starts no UTF-8 sequence is written as U+FFFD, as the decoder
- * reads it, so the encoder never sends invalid UTF-8. */
-void put_tail(Writer &writer, const char *tail) {
-  const char *end = tail + strlen(tail);
-  if (tail == end) return;
+/* Writes the tail, cut by tail_cut() to fit; true when it is cut. A byte
+ * that starts no UTF-8 sequence is written as U+FFFD, as the decoder reads
+ * it, so the encoder never sends invalid UTF-8. */
+bool put_tail(Writer &writer, const char *tail) {
+  const char *given_end = tail + strlen(tail);
+  const char *end = writer.room() > 0 ? tail_cut(tail, given_end, writer.room() - 1) : tail;
+  if (tail == end) return tail < given_end;
   writer.put(" ");
   for (const char *cursor = tail; cursor < end;) {
     uint32_t codepoint = 0;
-    size_t length = utf8_next(cursor, end, codepoint);
-    if (codepoint == 0xFFFD && length == 1)
+    size_t size = utf8_next(cursor, end, codepoint);
+    if (is_invalid_byte(codepoint, size))
       writer.put("\357\277\275");
     else
-      writer.put(cursor, length);
-    cursor += length;
+      writer.put(cursor, size);
+    cursor += size;
   }
+  return end < given_end;
 }
 
 /* The message with its conventions in canonical order and its codes in
@@ -1408,14 +1502,9 @@ EncodeResult assemble(const Message &message, Writer &writer) {
     put_duration(writer, message.duration());
   }
 #endif
-  put_tail(writer, message.tail());
+  bool tail_truncated = put_tail(writer, message.tail());
   if (writer.overflowed()) return EncodeResult::too_long;
-  for (const char *cursor = writer.text(), *end = writer.text() + writer.length(); cursor < end;) {
-    uint32_t codepoint = 0;
-    cursor += utf8_next(cursor, end, codepoint);
-    if (is_forbidden(codepoint)) return EncodeResult::forbidden_character;
-  }
-  return EncodeResult::encoded;
+  return tail_truncated ? EncodeResult::truncated : EncodeResult::encoded;
 }
 
 #if DECODES(MECP_THROUGH_APP_DESIGNATOR)
@@ -1463,14 +1552,14 @@ EncodeResult check_decoded(const Message &given, const Message &decoded) {
 
 EncodeResult assemble_checked(const Message &message, Writer &out) {
   Message decoded;
-  EncodeResult result = assemble(message, out);
-  if (result != EncodeResult::encoded) return result;
+  EncodeResult assembled = assemble(message, out);
+  if (assembled != EncodeResult::encoded && assembled != EncodeResult::truncated) return assembled;
   /* check_fields() admitted the severity and codes, so the envelope
    * decodes; were it not to, the codes would be to blame. */
   if (!MessageWriter::decode(out.text(), out.length(), decoded)) return EncodeResult::invalid_codes;
-  result = check_decoded(message, decoded);
-  if (result != EncodeResult::encoded) return result;
-  return decoded.truncated() ? EncodeResult::too_long : EncodeResult::encoded;
+  EncodeResult checked = check_decoded(message, decoded);
+  if (checked != EncodeResult::encoded) return checked;
+  return decoded.truncated() ? EncodeResult::too_long : assembled;
 }
 
 } // namespace
@@ -1486,7 +1575,8 @@ EncodeResult Builder::encode(char *buffer, size_t buffer_size) const {
     result = failure;
   else if (!draft.truncated())
     result = assemble_checked(draft, out);
-  buffer[result == EncodeResult::encoded ? out.length() : 0] = '\0';
+  if (result == EncodeResult::encoded && tail_truncated) result = EncodeResult::truncated;
+  buffer[result == EncodeResult::encoded || result == EncodeResult::truncated ? out.length() : 0] = '\0';
   return result;
 }
 #endif
