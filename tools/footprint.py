@@ -129,14 +129,7 @@ def level_size(command, defines):
                               address_taken(directory / "mecp.o"))
         sizes = run("size", str(directory / "mecp.o")).splitlines()[1].split()
         text, data = int(sizes[0]), int(sizes[1])
-        probe = directory / "probe.cpp"
-        probe.write_text('#include <mecp.h>\nextern const char message_size[sizeof(mecp::Message)] = {};\n',
-                         encoding="utf-8")
-        run(*arguments, *defines, "-o", str(directory / "probe.o"), str(probe), cwd=working_directory)
-        symbols = run("nm", "-S", "--defined-only", str(directory / "probe.o")).splitlines()
-        message_size = next(int(line.split()[1], 16) for line in symbols
-                            if line.endswith(" message_size"))
-    return {"flash": text + data, "stack": stack, "message_size": message_size}
+    return {"flash": text + data, "stack": stack}
 
 
 def level_sizes(command):
@@ -146,7 +139,7 @@ def level_sizes(command):
         with_encoder = level_size(command, [f"-DMECP_CONVENTIONS={name}"])
         without = level_size(command, [f"-DMECP_CONVENTIONS={name}", "-DMECP_ENCODER=0"])
         levels[name] = {"flash": with_encoder["flash"], "decoder_flash": without["flash"],
-                        "stack": with_encoder["stack"], "message_size": with_encoder["message_size"]}
+                        "stack": with_encoder["stack"]}
     return levels
 
 
@@ -161,8 +154,8 @@ def markdown(report):
               f"{report['levels_compiler']}. `MECP_ENCODER=0` leaves out the encoder. Each % is of "
               "`MECP_ALL_CONVENTIONS` with the encoder.", "",
               "| `MECP_CONVENTIONS` | Flash | % | Flash, `MECP_ENCODER=0` | % | `decode` stack | % | "
-              "`encode` stack | % | `sizeof(mecp::Message)` | % |",
-              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+              "`encode` stack | % |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     full = report["levels"]["MECP_ALL_CONVENTIONS"]
 
     def cells(value, reference):
@@ -172,8 +165,7 @@ def markdown(report):
         lines.append(f"| `{name}` | {cells(size['flash'], full['flash'])} | "
                      f"{cells(size['decoder_flash'], full['flash'])} | "
                      f"{cells(size['stack']['decode'], full['stack']['decode'])} | "
-                     f"{cells(size['stack']['encode'], full['stack']['encode'])} | "
-                     f"{cells(size['message_size'], full['message_size'])} |")
+                     f"{cells(size['stack']['encode'], full['stack']['encode'])} |")
     return "\n".join(lines) + "\n"
 
 
