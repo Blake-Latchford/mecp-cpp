@@ -159,6 +159,9 @@ public:
    * empty, when it is not an MECP message. Never rejects a message for its
    * length. */
   static bool decode(const char *text, Message &message);
+  /* Decode the first `length` bytes of `text`, or the bytes before its first
+   * NUL if that comes sooner. `text` needs no terminating NUL. */
+  static bool decode(const char *text, size_t length, Message &message);
 
   Severity severity() const { return severity_; }
   size_t code_count() const { return code_count_; }
@@ -340,6 +343,7 @@ private:
 
 /* Whether Message::decode() would return true, without a Message. */
 bool is_message(const char *text);
+bool is_message(const char *text, size_t length);
 
 } // namespace MECP_LAYOUT
 } // namespace mecp

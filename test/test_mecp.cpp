@@ -96,15 +96,12 @@ const char *expected_tail(const Vector &vector) {
   return nullptr;
 }
 
-void check_decode(const Vector &vector) {
-  Message message;
-  bool decoded = Message::decode(vector.input, message);
+void check_decoded(const Vector &vector, bool decoded, const Message &message) {
   bool truncated =
       vector.raw_code_count > mecp::code_capacity || vector.raw_freetext_bytes > mecp::freetext_capacity;
   size_t stored_codes = vector.code_count < mecp::code_capacity ? vector.code_count : mecp::code_capacity;
   const char *tail = expected_tail(vector);
 
-  check(mecp::is_message(vector.input) == vector.valid, vector.title, "is_message");
   if (!vector.valid) {
     check(!decoded, vector.title, "decoded an invalid message");
     return;
@@ -135,6 +132,20 @@ void check_decode(const Vector &vector) {
   check(message.pax() == vector.pax, vector.title, "pax");
   check(message.duration() == std::chrono::minutes(vector.duration), vector.title, "duration");
 #endif
+}
+
+void check_decode(const Vector &vector) {
+  size_t length = strlen(vector.input);
+  /* Exactly length bytes, so the sanitizer catches a read past the end. */
+  char *unterminated = new char[length];
+  Message message;
+
+  memcpy(unterminated, vector.input, length);
+  check(mecp::is_message(vector.input) == vector.valid, vector.title, "is_message");
+  check(mecp::is_message(unterminated, length) == vector.valid, vector.title, "is_message with a length");
+  check_decoded(vector, Message::decode(vector.input, message), message);
+  check_decoded(vector, Message::decode(unterminated, length, message), message);
+  delete[] unterminated;
 }
 
 Message decoded(const char *text) {
@@ -610,6 +621,12 @@ void test_helpers() {
   check(!mecp::is_message("SOS! help"), "helpers", "is_message on plain text");
   check(!Message::decode("SOS! help", message) && message.severity() == Severity::none, "helpers",
         "no severity after a refused decode");
+  check(Message::decode("MECP/0/M01 help me", 15, message) && strcmp(message.tail(), "help") == 0, "helpers",
+        "decode stops at the length");
+  check(Message::decode("MECP/0/M01 help\0\0\0", 18, message) && strcmp(message.tail(), "help") == 0,
+        "helpers", "decode stops at a NUL before the length");
+  check(mecp::is_message("MECP/0/M01\0\0", 12) && !mecp::is_message("MECP/0/M01 D01", 9), "helpers",
+        "is_message with a length");
   check(strcmp(mecp::protocol_version, "1.6.1") == 0, "helpers", "version");
 }
 
