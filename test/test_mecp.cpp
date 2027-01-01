@@ -524,6 +524,24 @@ void test_gps_range() {
 #endif
 }
 
+void test_spaced_pax() {
+#if DECODES(MECP_THROUGH_PAX)
+  Message message = decoded("MECP/1/S01 bring 004 PAX now");
+  check(message.pax() == 4 && strcmp(message.tail(), "bring now") == 0, "spaced pax: one space", "pax");
+  message = decoded("MECP/1/S01 4  pax");
+  check(message.pax() == 0 && strcmp(message.tail(), "4 pax") == 0, "spaced pax: two spaces", "pax");
+  message = decoded("MECP/1/S01 4\302\240pax");
+  check(message.pax() == 0, "spaced pax: a no-break space", "pax");
+  message = decoded("MECP/1/S01 1.5 pax");
+  check(message.pax() == 0, "spaced pax: a decimal fraction", "pax");
+#endif
+#if DECODES(MECP_ALL_CONVENTIONS)
+  message = decoded("MECP/2/R03 4 pax");
+  check(message.pax() == 4 && message.duration() == std::chrono::minutes::zero(),
+        "spaced pax: claimed before a bare duration", "duration");
+#endif
+}
+
 void test_clamping() {
 #if DECODES(MECP_THROUGH_PAX)
   check(decoded("MECP/1/S01 99999999999999999999pax").pax() == 2147483647, "clamp: pax", "pax");
@@ -672,6 +690,7 @@ int main() {
   test_draft_must_fit();
 #endif
   test_gps_range();
+  test_spaced_pax();
   test_clamping();
   test_truncation();
   test_invalid_utf8();

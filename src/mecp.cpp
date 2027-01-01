@@ -498,7 +498,7 @@ bool pax_pattern(const Freetext &freetext, size_t position, Match &match) {
     return false;
   group = position;
   group_end = digits(freetext, position);
-  end = word(freetext, group_end, "pax");
+  end = word(freetext, optional_space(freetext, group_end), "pax");
   return end && set_token(freetext, match, Span{ group, group_end }, end);
 }
 
