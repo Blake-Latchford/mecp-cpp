@@ -23,6 +23,11 @@ namespace {
 constexpr int32_t int32_limit = 2147483647;
 #endif
 
+size_t length_before_nul(const char *text, size_t length) {
+  const void *nul = memchr(text, '\0', length);
+  return nul ? static_cast<size_t>(static_cast<const char *>(nul) - text) : length;
+}
+
 uint32_t byte_value(char byte) {
   return static_cast<unsigned char>(byte);
 }
@@ -1016,6 +1021,10 @@ bool Message::decode(const char *text, Message &message) {
   return MessageWriter::decode(text, strlen(text), message);
 }
 
+bool Message::decode(const char *text, size_t length, Message &message) {
+  return MessageWriter::decode(text, length_before_nul(text, length), message);
+}
+
 bool Message::has_code(const char *wanted) const {
   Code code = {};
   if (!parse_code(wanted, code)) return false;
@@ -1070,6 +1079,11 @@ bool is_message(const char *text) {
   return parse_envelope(text, strlen(text), envelope);
 }
 
+bool is_message(const char *text, size_t length) {
+  Envelope envelope = {};
+  return parse_envelope(text, length_before_nul(text, length), envelope);
+}
+
 #if MECP_ENCODER
 namespace {
 
@@ -1087,10 +1101,7 @@ public:
   }
 
   /* Writes `text` up to its first NUL, or all of it without one. */
-  template <size_t N> void put(const char (&text)[N]) {
-    const void *nul = memchr(text, '\0', N);
-    put(text, nul ? static_cast<size_t>(static_cast<const char *>(nul) - text) : N);
-  }
+  template <size_t N> void put(const char (&text)[N]) { put(text, length_before_nul(text, N)); }
 
   void put_number(uint32_t value) {
     char digits_out[10] = {};

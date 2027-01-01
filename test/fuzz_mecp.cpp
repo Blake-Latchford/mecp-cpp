@@ -1,11 +1,9 @@
 /* libFuzzer target: any bytes through mecp::Message::decode() and mecp::Builder::encode(),
- * under AddressSanitizer and UndefinedBehaviorSanitizer. The input is copied
- * to a NUL-terminated string, so a NUL in it ends the message. */
+ * under AddressSanitizer and UndefinedBehaviorSanitizer. */
 #include "mecp.h"
 
 #include <stdlib.h>
 #include <string.h>
-#include <string>
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
@@ -39,12 +37,11 @@ void check_encode(const mecp::Message &message) {
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-  std::string input(reinterpret_cast<const char *>(data), size);
-  const char *text = input.c_str();
+  const char *text = reinterpret_cast<const char *>(data);
   mecp::Message message;
-  bool decoded = mecp::Message::decode(text, message);
+  bool decoded = mecp::Message::decode(text, size, message);
 
-  if (decoded != mecp::is_message(text)) abort();
+  if (decoded != mecp::is_message(text, size)) abort();
   if (decoded) check_encode(message);
   return 0;
 }
