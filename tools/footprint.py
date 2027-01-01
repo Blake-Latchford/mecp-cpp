@@ -23,9 +23,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENTRY_POINTS = ["decode", "encode"]
 ENTRY_POINT = re.compile(r"mecp::\w+::(?:Builder::|Message::)?(\w+)\(")
-LEVELS = ["MECP_CODES_ONLY", "MECP_THROUGH_APP_DESIGNATOR", "MECP_THROUGH_GPS", "MECP_THROUGH_TIMESTAMP",
-          "MECP_THROUGH_LANGUAGE", "MECP_THROUGH_CALLSIGN", "MECP_THROUGH_REFERENCE", "MECP_THROUGH_PAX",
-          "MECP_ALL_CONVENTIONS"]
+LEVELS = ["MECP_CODES_ONLY", "MECP_THROUGH_GPS", "MECP_ALL_CONVENTIONS"]
 LEVELS_ENVIRONMENT = "rp2040"
 CI_NODE = re.compile(r'node: \{ title: "([^"]+)" label: "[^"]*\\n[^"]*\\n(\d+) bytes')
 CI_EDGE = re.compile(r'edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"')

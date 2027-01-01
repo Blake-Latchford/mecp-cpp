@@ -40,15 +40,9 @@
  * is part of the library's symbol names, so a file that sees another level
  * than the library fails to link. The levels start at 1 because #if reads a
  * misspelled name as 0, which is then refused. */
-#define MECP_CODES_ONLY             1
-#define MECP_THROUGH_APP_DESIGNATOR 2
-#define MECP_THROUGH_GPS            3
-#define MECP_THROUGH_TIMESTAMP      4
-#define MECP_THROUGH_LANGUAGE       5
-#define MECP_THROUGH_CALLSIGN       6
-#define MECP_THROUGH_REFERENCE      7
-#define MECP_THROUGH_PAX            8
-#define MECP_ALL_CONVENTIONS        9
+#define MECP_CODES_ONLY      1 /* severity and codes */
+#define MECP_THROUGH_GPS     2 /* then the app designator and the position */
+#define MECP_ALL_CONVENTIONS 3 /* every convention, the default */
 #ifndef MECP_CONVENTIONS
 #define MECP_CONVENTIONS MECP_ALL_CONVENTIONS
 #endif
@@ -63,20 +57,8 @@
 
 #if MECP_CONVENTIONS == MECP_CODES_ONLY
 #define MECP_LAYOUT codes_only
-#elif MECP_CONVENTIONS == MECP_THROUGH_APP_DESIGNATOR
-#define MECP_LAYOUT through_app_designator
 #elif MECP_CONVENTIONS == MECP_THROUGH_GPS
 #define MECP_LAYOUT through_gps
-#elif MECP_CONVENTIONS == MECP_THROUGH_TIMESTAMP
-#define MECP_LAYOUT through_timestamp
-#elif MECP_CONVENTIONS == MECP_THROUGH_LANGUAGE
-#define MECP_LAYOUT through_language
-#elif MECP_CONVENTIONS == MECP_THROUGH_CALLSIGN
-#define MECP_LAYOUT through_callsign
-#elif MECP_CONVENTIONS == MECP_THROUGH_REFERENCE
-#define MECP_LAYOUT through_reference
-#elif MECP_CONVENTIONS == MECP_THROUGH_PAX
-#define MECP_LAYOUT through_pax
 #else
 #define MECP_LAYOUT all_conventions
 #endif
@@ -199,45 +181,33 @@ public:
    * space and the ends trimmed (§6.6 rule 3). */
   const char *tail() const { return string(StringField::tail); }
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
+#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
   /* With a U code. */
   const char *app_designator() const { return string(StringField::app_designator); }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
   bool has_gps() const { return has_gps_; }
   /* Microdegrees, rounded half away from zero (§6.6). */
   int32_t lat_e6() const { return lat_e6_; }
   int32_t lon_e6() const { return lon_e6_; }
 #endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
+#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
   bool has_timestamp() const { return has_timestamp_; }
   /* The sender's local time of day, as time since midnight. */
   std::chrono::minutes timestamp() const { return std::chrono::minutes(timestamp_); }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
   /* Lowercase, e.g. "de-at". */
   const char *language() const { return string(StringField::language); }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
   /* Uppercase, at most callsign_max bytes. */
   const char *callsign() const { return string(StringField::callsign); }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
   /* Lowercase, e.g. "base-camp". */
   const char *reference() const { return string(StringField::reference); }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_PAX
   /* Clamped at 2147483647. */
   int32_t pax() const { return pax_; }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
   /* With R03; clamped at 2147483647 minutes. */
   std::chrono::minutes duration() const { return std::chrono::minutes(duration_); }
 #endif
@@ -249,7 +219,7 @@ private:
 #endif
 
   /* Every string field has a slot at every level, which costs a few bytes
-   * below MECP_THROUGH_REFERENCE. */
+   * below MECP_ALL_CONVENTIONS. */
   enum class StringField : uint8_t { tail, app_designator, language, callsign, reference, count };
   static constexpr size_t string_field_count = static_cast<size_t>(StringField::count);
 
@@ -275,17 +245,13 @@ private:
   bool has_gps_ = false;
 #endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
+#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
   /* Minutes. std::chrono::minutes is 64 bits, which would pad Message. */
   int32_t timestamp_ = 0;
   bool has_timestamp_ = false;
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_PAX
   int32_t pax_ = 0;
-#endif
 
-#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
   int32_t duration_ = 0; /* minutes, as timestamp_ */
 #endif
 
@@ -321,11 +287,9 @@ public:
    * "2pax at 48.1,20.2" reads as a person count and a position. */
   void set_tail(const char *text);
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_APP_DESIGNATOR
-  void set_app_designator(const char *text);
-#endif
-
 #if MECP_CONVENTIONS >= MECP_THROUGH_GPS
+  void set_app_designator(const char *text);
+
   void set_gps(Latitude latitude, Longitude longitude) {
     draft.has_gps_ = true;
     draft.lat_e6_ = latitude.in_microdegrees();
@@ -333,32 +297,22 @@ public:
   }
 #endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_TIMESTAMP
+#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
   /* Time since midnight, below 24h. */
   void set_timestamp(std::chrono::minutes since_midnight) {
     draft.has_timestamp_ = true;
     draft.timestamp_ = stored_minutes(since_midnight);
   }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_LANGUAGE
   void set_language(const char *text);
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_CALLSIGN
   void set_callsign(const char *text);
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_REFERENCE
   void set_reference(const char *text);
-#endif
 
-#if MECP_CONVENTIONS >= MECP_THROUGH_PAX
   /* 0 leaves the person count out. */
   void set_pax(int32_t pax) { draft.pax_ = pax; }
-#endif
 
-#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
   /* Zero leaves the duration out. */
   void set_duration(std::chrono::minutes duration) { draft.duration_ = stored_minutes(duration); }
 #endif
