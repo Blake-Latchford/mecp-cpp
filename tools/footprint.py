@@ -151,13 +151,22 @@ def markdown(report):
     for environment, size in report["boards"].items():
         lines.append(f"| {environment} | {size['flash']} |")
     lines += ["", f"Each `MECP_CONVENTIONS` level as {LEVELS_ENVIRONMENT} compiles the library, with "
-              f"{report['levels_compiler']}. `MECP_ENCODER=0` leaves out the encoder.", "",
-              "| `MECP_CONVENTIONS` | Flash | Flash, `MECP_ENCODER=0` | `decode` stack | "
-              "`encode` stack | `sizeof(mecp::Message)` |", "|---|---:|---:|---:|---:|---:|"]
+              f"{report['levels_compiler']}. `MECP_ENCODER=0` leaves out the encoder. Each % is of "
+              "`MECP_ALL_CONVENTIONS` with the encoder.", "",
+              "| `MECP_CONVENTIONS` | Flash | % | Flash, `MECP_ENCODER=0` | % | `decode` stack | % | "
+              "`encode` stack | % | `sizeof(mecp::Message)` | % |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    full = report["levels"]["MECP_ALL_CONVENTIONS"]
+
+    def cells(value, reference):
+        return f"{value} | {value / reference:.0%}"
+
     for name, size in report["levels"].items():
-        lines.append(f"| `{name}` | {size['flash']} | {size['decoder_flash']} | "
-                     f"{size['stack']['decode']} | "
-                     f"{size['stack']['encode']} | {size['message_size']} |")
+        lines.append(f"| `{name}` | {cells(size['flash'], full['flash'])} | "
+                     f"{cells(size['decoder_flash'], full['flash'])} | "
+                     f"{cells(size['stack']['decode'], full['stack']['decode'])} | "
+                     f"{cells(size['stack']['encode'], full['stack']['encode'])} | "
+                     f"{cells(size['message_size'], full['message_size'])} |")
     return "\n".join(lines) + "\n"
 
 
