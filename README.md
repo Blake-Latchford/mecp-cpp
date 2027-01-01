@@ -1,6 +1,6 @@
 # mecp
 
-[![Implements MECP](https://img.shields.io/endpoint?url=https%3A%2F%2Fmecp-org.github.io%2Fmecp-cpp%2Fmecp.json)](https://github.com/mecp-org/MECP/releases)
+[![Implements MECP](https://img.shields.io/endpoint?url=https%3A%2F%2Fblake-latchford.github.io%2Fmecp-cpp%2Fmecp.json)](https://github.com/mecp-org/MECP/releases)
 
 Encoder and decoder for [MECP](https://github.com/mecp-org/MECP) (Mesh Emergency Communication Protocol) v1.6.1 in C++11, for firmware. No heap, no stdio, no global state, no exceptions.
 
@@ -17,7 +17,7 @@ The decoder reads the §6.1 freetext conventions: app designator, GPS position, 
 PlatformIO, in `platformio.ini`:
 
 ```ini
-lib_deps = https://github.com/Blake-Latchford/mecp-cpp.git#v0.0.1
+lib_deps = Blake-Latchford/mecp@0.0.2
 ```
 
 ## Use

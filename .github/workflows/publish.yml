@@ -33,7 +33,7 @@ jobs:
       - run: pip install platformio
       # Without the secret, the release goes to GitHub only.
       - if: env.PLATFORMIO_AUTH_TOKEN != ''
-        run: pio pkg publish --owner mecp-org --no-interactive
+        run: pio pkg publish --no-interactive
 
   footprint:
     runs-on: ubuntu-latest
