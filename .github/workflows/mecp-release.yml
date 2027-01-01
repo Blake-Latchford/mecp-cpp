@@ -1,7 +1,10 @@
 name: MECP release
 
 # Publishes the README's "implements MECP" badge, red while mecp-org/MECP has a
-# release newer than the one this library implements, and fails the run then.
+# release newer than the one this library implements. For such a release it
+# vendors the release's conformance suite on a branch and opens a pull request:
+# Claude fixes what the suite and the fuzzer find, and the pull request says
+# what still fails.
 on:
   push:
     branches: [main]
@@ -11,8 +14,7 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pull-requests: read
 
 concurrency:
   group: pages
@@ -21,9 +23,11 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      implemented: ${{ steps.compare.outputs.implemented }}
+      latest: ${{ steps.compare.outputs.latest }}
+      badge: ${{ steps.compare.outputs.badge }}
+      upgrade: ${{ steps.compare.outputs.upgrade }}
     steps:
       # actions/checkout can't fetch from a SHA-256 repository.
       - run: |
@@ -37,28 +41,174 @@ jobs:
           implemented="v$(sed -n 's/^constexpr char protocol_version\[\] = "\(.*\)";$/\1/p' src/mecp.h)"
           latest="$(gh api repos/mecp-org/MECP/releases/latest --jq .tag_name || true)"
           echo "Implemented $implemented, latest $latest"
+          upgrade=false
           if [ "$implemented" = v ] || [ -z "$latest" ]; then
             message=invalid color=red
           elif [ "$implemented" = "$latest" ]; then
             message="$implemented" color=brightgreen
           else
             message="$implemented" color=red
+            # A closed pull request into this branch stops the upgrade being tried again.
+            pulls="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "mecp-$latest" --base "$GITHUB_REF_NAME" --state all --json number --jq length)"
+            if [ "$pulls" = 0 ]; then
+              upgrade=true
+            fi
           fi
-          mkdir _site
-          printf '{"schemaVersion":1,"label":"implements MECP","message":"%s","color":"%s"}\n' \
-            "$message" "$color" > _site/mecp.json
+          printf 'badge={"schemaVersion":1,"label":"implements MECP","message":"%s","color":"%s"}\n' \
+            "$message" "$color" >> "$GITHUB_OUTPUT"
           echo "implemented=$implemented" >> "$GITHUB_OUTPUT"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "upgrade=$upgrade" >> "$GITHUB_OUTPUT"
+
+  badge:
+    needs: check
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - env:
+          BADGE: ${{ needs.check.outputs.badge }}
+        run: |
+          mkdir _site
+          printf '%s\n' "$BADGE" > _site/mecp.json
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deploy
         uses: actions/deploy-pages@v5
-      - env:
-          IMPLEMENTED: ${{ steps.compare.outputs.implemented }}
-          LATEST: ${{ steps.compare.outputs.latest }}
+
+  upgrade:
+    needs: check
+    if: needs.check.outputs.upgrade == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMPLEMENTED: ${{ needs.check.outputs.implemented }}
+      LATEST: ${{ needs.check.outputs.latest }}
+      BRANCH: mecp-${{ needs.check.outputs.latest }}
+      BASE: ${{ github.ref_name }}
+      FUZZ_SECONDS: "600"
+    steps:
+      # actions/checkout can't fetch from a SHA-256 repository.
+      - run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+
+      - id: vendor
         run: |
-          if [ "$IMPLEMENTED" != "$LATEST" ]; then
-            echo "::error::mecp-org/MECP released ${LATEST:-an unreadable version}; this library implements $IMPLEMENTED"
-            exit 1
+          gh release download "$LATEST" --repo mecp-org/MECP --pattern "freetext-conformance-$LATEST.zip" \
+            --dir "$RUNNER_TEMP"
+          unzip -q -o "$RUNNER_TEMP/freetext-conformance-$LATEST.zip" manifest.json tests.json patterns.json \
+            -d test/data/upstream/freetext
+          old="${IMPLEMENTED#v}"
+          new="${LATEST#v}"
+          sed -i "/protocol_version/s/\"${old//./\\.}\"/\"$new\"/" src/mecp.h test/test_mecp.cpp
+          sed -i "s/\bv${old//./\\.}\b/v$new/g" README.md src/mecp.cpp
+          git commit -q -am "Vendor the MECP $LATEST conformance suite"
+          git push -q origin "HEAD:refs/heads/$BRANCH"
+
+      - name: What changed in MECP
+        run: |
+          mkdir -p "$RESULTS"
+          gh release view "$LATEST" --repo mecp-org/MECP --json body --jq .body > "$RESULTS/release-notes.md"
+          git init -q "$RUNNER_TEMP/MECP"
+          git -C "$RUNNER_TEMP/MECP" fetch -q --depth=1 https://github.com/mecp-org/MECP.git \
+            "refs/tags/$IMPLEMENTED:refs/tags/$IMPLEMENTED" "refs/tags/$LATEST:refs/tags/$LATEST"
+          git -C "$RUNNER_TEMP/MECP" diff "$IMPLEMENTED" "$LATEST" -- \
+            SPEC.md CHANGELOG.md freetext packages/mecp > "$RESULTS/mecp.diff"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-rt-dev
+
+      - id: before
+        run: |
+          failed=""
+          for target in test lint fuzz; do
+            if ! make "$target" > "$RESULTS/$target.log" 2>&1; then
+              failed="$failed $target"
+            fi
+          done
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
+
+      - if: steps.before.outputs.failed != ''
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          claude_args: |
+            --model claude-opus-5-6
+            --max-turns 150
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob,Edit(./src/**),Edit(./test/test_mecp.cpp),Edit(./README.md),Bash(make test),Bash(make lint),Bash(make format),Bash(make fuzz),Bash(build/fuzz_mecp *),Bash(git status),Bash(git diff *),Bash(git log *),Bash(git add *),Bash(git commit *),Bash(git push origin HEAD:refs/heads/${{ env.BRANCH }}),Bash(gh pr create *)"
+          prompt: |
+            This is mecp-cpp, a C++11 MECP encoder and decoder for firmware. The branch
+            ${{ env.BRANCH }} vendors the MECP ${{ env.LATEST }} conformance suite into
+            test/data/upstream/freetext/ in place of ${{ env.IMPLEMENTED }}, and sets
+            protocol_version. Bring the library up to ${{ env.LATEST }}.
+
+            In ${{ env.RESULTS }}: mecp.diff is what changed in MECP between the two releases
+            (SPEC.md, CHANGELOG.md, freetext/, and the JavaScript reference codec in
+            packages/mecp/); release-notes.md is the release's notes; test.log, lint.log and
+            fuzz.log are `make test`, `make lint` and `make fuzz` on this branch before you
+            start. These failed: ${{ steps.before.outputs.failed }}.
+
+            1. Make `make test`, `make lint` and `make fuzz` pass. A fuzz failure leaves its
+               input in build/crash-*; replay it with `build/fuzz_mecp <file>`.
+            2. Change only src/, test/test_mecp.cpp and README.md. Add a focused test to
+               test/test_mecp.cpp for each fix; don't delete or weaken existing tests. Keep
+               src/mecp.cpp's section references and pattern comments true for
+               ${{ env.LATEST }}. Comment only what the code can't say. Run `make format`.
+            3. Not bugs: a decoded message that re-encodes to a different canonical form (MECP
+               ADR 0008), and an encoder refusing a message (too_long, forbidden_character,
+               invalid_duration and the like).
+            4. Commit each fix on its own with a one-line title that says what changed, then
+               `git push origin HEAD:refs/heads/${{ env.BRANCH }}`.
+            5. Always open the pull request, also when you fixed nothing:
+               `gh pr create --base ${{ env.BASE }} --head ${{ env.BRANCH }} --title "Implement MECP ${{ env.LATEST }}" --body-file - <<'EOF'`
+               with the body, then `EOF`; add `--draft` if `make test`, `make lint` or `make fuzz` still fails. Start the
+               body with what still fails, with the failing output, and anything you are
+               unsure of; then say briefly which MECP changes needed code changes and what you
+               changed. End it with "Written by Claude in ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}".
+
+      - name: Open the pull request if nothing else did
+        if: always() && steps.vendor.outcome == 'success'
+        env:
+          BEFORE: ${{ steps.before.outcome }}
+          FAILED: ${{ steps.before.outputs.failed }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          pulls="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base "$BASE" --state all --json number --jq length)"
+          if [ "$pulls" != 0 ]; then
+            exit 0
           fi
+          if [ "$BEFORE" = success ] && [ -z "$FAILED" ]; then
+            body="\`make test\`, \`make lint\` and \`make fuzz\` pass with no code changes."
+            draft=""
+          else
+            body="Claude didn't open a pull request. Before it ran, these failed: ${FAILED:-unknown}. See $RUN."
+            draft="--draft"
+          fi
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" $draft \
+            --title "Implement MECP $LATEST" --body "$body"
+
+      # CI doesn't run for pushes or pull requests made with GITHUB_TOKEN, but it can be dispatched.
+      - if: always() && steps.vendor.outcome == 'success'
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
