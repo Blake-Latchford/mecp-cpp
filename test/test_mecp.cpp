@@ -18,6 +18,7 @@ struct Vector {
   size_t code_count;
   const char *codes;         /* space-joined */
   size_t raw_code_count;     /* codes in the input, before any cut */
+  size_t freetext_start;     /* byte offset of the freetext in the input */
   size_t raw_freetext_bytes; /* freetext in the input, before any cut */
   const char *tail;
   const char *codes_only_tail; /* the tail at MECP_CODES_ONLY */
@@ -96,6 +97,96 @@ const char *expected_tail(const Vector &vector) {
   return nullptr;
 }
 
+#if DECODES(MECP_THROUGH_GPS)
+using mecp::Convention;
+using mecp::Span;
+
+constexpr Convention conventions[] = {
+  Convention::app_designator, Convention::gps,
+#if DECODES(MECP_ALL_CONVENTIONS)
+  Convention::timestamp,      Convention::language, Convention::callsign,
+  Convention::reference,      Convention::pax,      Convention::duration,
+#endif
+};
+
+bool is_span(Span span, size_t start, size_t length) {
+  return span.start == start && span.length == length;
+}
+
+bool in_token(const Message &message, size_t position) {
+  for (Convention convention : conventions) {
+    Span span = message.token(convention);
+    if (position >= span.start && position < span.start + span.length) return true;
+  }
+  return false;
+}
+
+/* The byte length of the §6.6 rule 3 whitespace character at text, or 0. */
+size_t whitespace_length(const char *text) {
+  const unsigned char *bytes = reinterpret_cast<const unsigned char *>(text);
+  if (bytes[0] == '\t' || bytes[0] == ' ') return 1;
+  if (bytes[0] == 0xC2 && bytes[1] == 0xA0) return 2;
+  if ((bytes[0] == 0xE1 && bytes[1] == 0x9A && bytes[2] == 0x80) ||
+      (bytes[0] == 0xE2 && bytes[1] == 0x80 && (bytes[2] <= 0x8A || bytes[2] == 0xAF)) ||
+      (bytes[0] == 0xE2 && bytes[1] == 0x81 && bytes[2] == 0x9F) ||
+      (bytes[0] == 0xE3 && bytes[1] == 0x80 && bytes[2] == 0x80))
+    return 3;
+  return 0;
+}
+
+bool expected_token(const Vector &vector, Convention convention) {
+  switch (convention) {
+  case Convention::app_designator:
+    return vector.app_designator[0] != '\0';
+  case Convention::gps:
+    return vector.has_gps;
+#if DECODES(MECP_ALL_CONVENTIONS)
+  case Convention::timestamp:
+    return vector.has_timestamp;
+  case Convention::language:
+    return vector.language[0] != '\0';
+  case Convention::callsign:
+    return vector.callsign[0] != '\0';
+  case Convention::reference:
+    return vector.reference[0] != '\0';
+  case Convention::pax:
+    return vector.pax != 0;
+  case Convention::duration:
+    return vector.duration != 0;
+#endif
+  default:
+    return false;
+  }
+}
+
+/* Removing every token from the freetext and then applying §6.6 rule 3
+ * gives the tail. */
+void check_tokens(const Vector &vector, const Message &message) {
+  const char *freetext_end = vector.input + vector.freetext_start + vector.raw_freetext_bytes;
+  char tail[mecp::freetext_capacity + 1] = {};
+  size_t written = 0;
+  bool pending_space = false;
+
+  for (Convention convention : conventions)
+    check((message.token(convention).length != 0) == expected_token(vector, convention), vector.title,
+          "token present");
+  for (const char *cursor = vector.input + vector.freetext_start; cursor < freetext_end;) {
+    size_t space = whitespace_length(cursor);
+    if (in_token(message, static_cast<size_t>(cursor - vector.input))) {
+      cursor++;
+    } else if (space) {
+      pending_space = written > 0;
+      cursor += space;
+    } else {
+      if (pending_space) tail[written++] = ' ';
+      pending_space = false;
+      tail[written++] = *cursor++;
+    }
+  }
+  check(strcmp(tail, message.tail()) == 0, vector.title, "tail from the tokens");
+}
+#endif
+
 void check_decoded(const Vector &vector, bool decoded, const Message &message) {
   bool truncated =
       vector.raw_code_count > mecp::code_capacity || vector.raw_freetext_bytes > mecp::freetext_capacity;
@@ -131,6 +222,9 @@ void check_decoded(const Vector &vector, bool decoded, const Message &message) {
   check(strcmp(message.reference(), vector.reference) == 0, vector.title, "reference");
   check(message.pax() == vector.pax, vector.title, "pax");
   check(message.duration() == std::chrono::minutes(vector.duration), vector.title, "duration");
+#endif
+#if DECODES(MECP_THROUGH_GPS)
+  if (!truncated) check_tokens(vector, message);
 #endif
 }
 
@@ -637,6 +731,34 @@ void test_code_index() {
           "past code_count()");
 }
 
+#if DECODES(MECP_THROUGH_GPS)
+void test_tokens() {
+  Message message = decoded("MECP/0/M01 help");
+  check(is_span(message.token(Convention::gps), 0, 0), "tokens: absent", "gps");
+  message = decoded("MECP/0/M01 a\343\200\20048.1,2.2");
+  check(is_span(message.token(Convention::gps), 15, 8), "tokens: byte offsets", "gps");
+  message = decoded("MECP/0/M01\t\t M02  48.1,2.2");
+  check(is_span(message.token(Convention::gps), 18, 8), "tokens: whitespace between codes", "gps");
+#if DECODES(MECP_ALL_CONVENTIONS)
+  message = decoded("MECP/1/S01 #hut2,4pax");
+  check(is_span(message.token(Convention::reference), 11, 5) &&
+            is_span(message.token(Convention::pax), 17, 4),
+        "tokens: without the boundary between them", "reference and pax");
+  message = decoded("MECP/2/R03 U04 rem 45min");
+  check(is_span(message.token(Convention::app_designator), 15, 3) &&
+            is_span(message.token(Convention::duration), 19, 5),
+        "tokens: duration after the app designator", "app designator and duration");
+  message = decoded("MECP/3/R03 eta 45min");
+  check(is_span(message.token(Convention::duration), 11, 9), "tokens: eta is part of the token", "duration");
+  char text[300] = "MECP/1/S01 2pax ";
+  memset(text + strlen(text), 'a', sizeof text - strlen(text) - 6);
+  memcpy(text + sizeof text - 6, " 3pax", 6);
+  message = decoded(text);
+  check(message.truncated() && is_span(message.token(Convention::pax), 11, 4), "tokens: truncated", "pax");
+#endif
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -661,6 +783,9 @@ int main() {
   test_helpers();
   test_coordinates();
   test_code_index();
+#if DECODES(MECP_THROUGH_GPS)
+  test_tokens();
+#endif
   printf("conventions %d, encoder %d: %zu vectors and the tests they don't reach: %d failures\n",
          MECP_CONVENTIONS, MECP_ENCODER, sizeof vectors / sizeof vectors[0], failures);
   return failures != 0;

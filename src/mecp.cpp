@@ -285,15 +285,15 @@ struct Freetext {
 };
 
 #if DECODES(MECP_THROUGH_GPS)
-struct Span {
+struct Range {
   size_t start;
   size_t end;
 };
 
 struct Match {
   size_t start = 0; /* the left boundary, when there is one */
-  Span token = {};  /* without boundaries (rule 7) */
-  Span group[2] = {};
+  Range token = {}; /* without boundaries (rule 7) */
+  Range group[2] = {};
   bool has_group2 = false;
 };
 
@@ -321,7 +321,7 @@ size_t optional_space(const Freetext &freetext, size_t position) {
   return position < freetext.length && freetext.text[position] == ' ' ? position + 1 : position;
 }
 
-bool set_token(const Freetext &freetext, Match &match, Span group, size_t end) {
+bool set_token(const Freetext &freetext, Match &match, Range group, size_t end) {
   if (!right_boundary(freetext, end)) return false;
   match.group[0] = group;
   match.has_group2 = false;
@@ -343,7 +343,7 @@ bool app_designator_pattern(const Freetext &freetext, size_t position, Match &ma
   while (end < freetext.length && end - position < app_designator_max &&
          (is_lower(freetext.text[end]) || is_digit(freetext.text[end]) || freetext.text[end] == '-'))
     end++;
-  return set_token(freetext, match, Span{ position, end }, end);
+  return set_token(freetext, match, Range{ position, end }, end);
 }
 
 /* [+-]?[0-9]+\.[0-9]+; the end, or 0. A digit run given back leaves a digit
@@ -367,8 +367,8 @@ bool gps_pattern(const Freetext &freetext, size_t position, Match &match) {
   if (!lat_end || lat_end >= freetext.length || freetext.text[lat_end] != ',') return false;
   lon = optional_space(freetext, lat_end + 1);
   lon_end = decimal(freetext, lon);
-  if (!lon_end || !set_token(freetext, match, Span{ position, lat_end }, lon_end)) return false;
-  match.group[1] = Span{ lon, lon_end };
+  if (!lon_end || !set_token(freetext, match, Range{ position, lat_end }, lon_end)) return false;
+  match.group[1] = Range{ lon, lon_end };
   match.has_group2 = true;
   return true;
 }
@@ -413,8 +413,8 @@ bool timestamp_pattern(const Freetext &freetext, size_t position, Match &match) 
       size_t minute = minutes[candidate];
       if (minute + 1 < freetext.length && text[minute] >= '0' && text[minute] <= '5' &&
           is_digit(text[minute + 1]) &&
-          set_token(freetext, match, Span{ position, hours[hour] }, minute + 2)) {
-        match.group[1] = Span{ minute, minute + 2 };
+          set_token(freetext, match, Range{ position, hours[hour] }, minute + 2)) {
+        match.group[1] = Range{ minute, minute + 2 };
         match.has_group2 = true;
         return true;
       }
@@ -441,7 +441,7 @@ bool language_pattern(const Freetext &freetext, size_t position, Match &match) {
     if (subtag_end - subtag < 2) break;
     end = subtag_end;
   }
-  return set_token(freetext, match, Span{ group, end }, end);
+  return set_token(freetext, match, Range{ group, end }, end);
 }
 
 /* ~([A-Za-z0-9]+(?:/[A-Za-z0-9]+)*). Giving characters back leaves a letter,
@@ -459,7 +459,7 @@ bool callsign_pattern(const Freetext &freetext, size_t position, Match &match) {
     while (end < freetext.length && is_alnum(freetext.text[end]))
       end++;
   }
-  return set_token(freetext, match, Span{ group, end }, end);
+  return set_token(freetext, match, Range{ group, end }, end);
 }
 
 /* #([A-Za-z0-9_-]+) */
@@ -471,7 +471,7 @@ bool reference_pattern(const Freetext &freetext, size_t position, Match &match) 
   while (end < freetext.length &&
          (is_alnum(freetext.text[end]) || freetext.text[end] == '_' || freetext.text[end] == '-'))
     end++;
-  return end > group && set_token(freetext, match, Span{ group, end }, end);
+  return end > group && set_token(freetext, match, Range{ group, end }, end);
 }
 
 /* 0*([1-9][0-9]*) ?[Pp][Aa][Xx]. 0* must take every zero: [1-9] can't
@@ -487,7 +487,7 @@ bool pax_pattern(const Freetext &freetext, size_t position, Match &match) {
   group = position;
   group_end = digits(freetext, position);
   end = word(freetext, optional_space(freetext, group_end), "pax");
-  return end && set_token(freetext, match, Span{ group, group_end }, end);
+  return end && set_token(freetext, match, Range{ group, group_end }, end);
 }
 
 /* (?:[Ee][Tt][Aa] ?)?. Skipping a matched ETA can't help: a digit must follow. */
@@ -501,7 +501,7 @@ size_t unit_value(const Freetext &freetext, size_t position, const char *unit, M
   size_t group = optional_eta(freetext, position);
   size_t group_end = digits(freetext, group);
   if (group_end == group) return 0;
-  match.group[0] = Span{ group, group_end };
+  match.group[0] = Range{ group, group_end };
   match.has_group2 = false;
   return word(freetext, optional_space(freetext, group_end), unit);
 }
@@ -517,7 +517,7 @@ bool hours_minutes_pattern(const Freetext &freetext, size_t position, Match &mat
   if (minutes_end == minutes) return false;
   end = word(freetext, optional_space(freetext, minutes_end), "min");
   if (!end || !right_boundary(freetext, end)) return false;
-  match.group[1] = Span{ minutes, minutes_end };
+  match.group[1] = Range{ minutes, minutes_end };
   match.has_group2 = true;
   match.token.end = end;
   return true;
@@ -554,13 +554,13 @@ bool bare_number_pattern(const Freetext &freetext, size_t position, Match &match
   if (group_end == group) return false;
   if (group_end < freetext.length && (freetext.text[group_end] == '.' || freetext.text[group_end] == ',')) {
     size_t fraction_end = digits(freetext, group_end + 1);
-    if (fraction_end > group_end + 1 && set_token(freetext, match, Span{ group, group_end }, fraction_end)) {
-      match.group[1] = Span{ group_end, fraction_end };
+    if (fraction_end > group_end + 1 && set_token(freetext, match, Range{ group, group_end }, fraction_end)) {
+      match.group[1] = Range{ group_end, fraction_end };
       match.has_group2 = true;
       return true;
     }
   }
-  return set_token(freetext, match, Span{ group, group_end }, group_end);
+  return set_token(freetext, match, Range{ group, group_end }, group_end);
 }
 
 #endif
@@ -606,12 +606,6 @@ bool first_valid(const Freetext &freetext, Pattern pattern, Valid valid, int kin
 void claim(Freetext &freetext, const Match &match) {
   for (size_t position = match.token.start; position < match.token.end; position++)
     freetext.claimed[position] = true;
-}
-
-bool decode_convention(Freetext &freetext, Pattern pattern, Valid valid, Match &match) {
-  if (!first_valid(freetext, pattern, valid, 0, match)) return false;
-  claim(freetext, match);
-  return true;
 }
 
 /* Whether the decimal [cursor, end) is within ±limit, compared exactly from
@@ -720,8 +714,7 @@ bool duration_valid(const Freetext &freetext, const Match &match, int kind) {
 
 /* Patterns 1-4: first by position, ties to list order. The bare number only
  * when none of them matches. */
-bool decode_duration(Freetext &freetext, int32_t &minutes) {
-  Match best = {};
+bool decode_duration(Freetext &freetext, Match &best, int32_t &minutes) {
   Match match = {};
   int best_kind = -1;
   for (int kind = 0; kind < duration_kinds; kind++) {
@@ -838,6 +831,9 @@ public:
     }
     if (envelope.freetext) {
       Freetext freetext = {};
+#if DECODES(MECP_THROUGH_GPS)
+      message.freetext_start_ = static_cast<size_t>(envelope.freetext - text);
+#endif
       freetext.text = envelope.freetext;
       freetext.length = static_cast<size_t>(envelope.end - envelope.freetext);
       freetext.ends_text = freetext.length <= freetext_capacity;
@@ -979,12 +975,29 @@ private:
     return out != nullptr || freetext.length == 0;
   }
 
+#if DECODES(MECP_THROUGH_GPS)
+  static void keep_token(Message &message, Convention convention, const Match &match) {
+    size_t index = static_cast<size_t>(convention);
+    message.token_starts_[index] = static_cast<uint8_t>(match.token.start);
+    message.token_lengths_[index] = static_cast<uint8_t>(match.token.end - match.token.start);
+  }
+
+  static bool decode_token(Freetext &freetext, Pattern pattern, Valid valid, Convention convention,
+                           Match &match, Message &message) {
+    if (!first_valid(freetext, pattern, valid, 0, match)) return false;
+    claim(freetext, match);
+    keep_token(message, convention, match);
+    return true;
+  }
+#endif
+
   static void decode_freetext(Freetext &freetext, bool private_use, bool duration_scope, Message &message) {
 #if DECODES(MECP_THROUGH_GPS)
     Match match = {};
-    if (private_use && decode_convention(freetext, app_designator_pattern, nullptr, match))
+    if (private_use &&
+        decode_token(freetext, app_designator_pattern, nullptr, Convention::app_designator, match, message))
       copy_group(freetext, match, message, Field::app_designator, copy_text);
-    if (decode_convention(freetext, gps_pattern, gps_valid, match)) {
+    if (decode_token(freetext, gps_pattern, gps_valid, Convention::gps, match, message)) {
       message.has_gps_ = true;
       message.lat_e6_ =
           microdegrees(freetext.text + match.group[0].start, freetext.text + match.group[0].end);
@@ -995,21 +1008,22 @@ private:
     (void)private_use;
 #endif
 #if DECODES(MECP_ALL_CONVENTIONS)
-    if (decode_convention(freetext, timestamp_pattern, nullptr, match)) {
+    if (decode_token(freetext, timestamp_pattern, nullptr, Convention::timestamp, match, message)) {
       message.has_timestamp_ = true;
       message.timestamp_ =
           60 * clamp_digits(freetext.text + match.group[0].start, freetext.text + match.group[0].end) +
           clamp_digits(freetext.text + match.group[1].start, freetext.text + match.group[1].end);
     }
-    if (decode_convention(freetext, language_pattern, nullptr, match))
+    if (decode_token(freetext, language_pattern, nullptr, Convention::language, match, message))
       copy_group(freetext, match, message, Field::language, fold_language);
-    if (decode_convention(freetext, callsign_pattern, callsign_valid, match))
+    if (decode_token(freetext, callsign_pattern, callsign_valid, Convention::callsign, match, message))
       copy_group(freetext, match, message, Field::callsign, fold_callsign);
-    if (decode_convention(freetext, reference_pattern, reference_valid, match))
+    if (decode_token(freetext, reference_pattern, reference_valid, Convention::reference, match, message))
       copy_group(freetext, match, message, Field::reference, fold_reference);
-    if (decode_convention(freetext, pax_pattern, pax_valid, match))
+    if (decode_token(freetext, pax_pattern, pax_valid, Convention::pax, match, message))
       message.pax_ = clamp_digits(freetext.text + match.group[0].start, freetext.text + match.group[0].end);
-    if (duration_scope) decode_duration(freetext, message.duration_);
+    if (duration_scope && decode_duration(freetext, match, message.duration_))
+      keep_token(message, Convention::duration, match);
 #else
     (void)duration_scope;
 #endif

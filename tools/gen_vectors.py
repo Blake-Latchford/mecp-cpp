@@ -56,15 +56,16 @@ def strip_line_ending(text):
 
 
 def envelope(text):
-    """Code count, freetext bytes before any cut, and the freetext with
-    whitespace runs collapsed: the tail of a build that decodes no
-    conventions."""
+    """Code count, the freetext's byte offset and its bytes before any cut,
+    and the freetext with whitespace runs collapsed: the tail of a build that
+    decodes no conventions."""
     match = MESSAGE.fullmatch(TRAILING_WHITESPACE.sub("", strip_line_ending(text)))
     if match is None:
-        return 0, 0, ""
+        return 0, 0, 0, ""
     codes = re.split(f"{WHITESPACE}+", match[2])
     freetext = match[3] or ""
-    return len(codes), len(freetext.encode("utf-8")), re.sub(f"{WHITESPACE}+", " ", freetext)
+    start = len(text[: match.start(3)].encode("utf-8")) if match[3] else 0
+    return len(codes), start, len(freetext.encode("utf-8")), re.sub(f"{WHITESPACE}+", " ", freetext)
 
 
 def row(case):
@@ -79,13 +80,14 @@ def row(case):
         and len(canonical.encode("utf-8")) <= 200
         and "\ufeff" not in canonical
     )
-    code_count, freetext_bytes, codes_only_tail = envelope(case["input"])
+    code_count, freetext_start, freetext_bytes, codes_only_tail = envelope(case["input"])
     fields = {
         "title": c_string(case["title"]),
         "input": c_string(case["input"]),
         "code_count": str(len(rest["codes"])),
         "codes": c_string(" ".join(rest["codes"])),
         "raw_code_count": str(code_count),
+        "freetext_start": str(freetext_start),
         "raw_freetext_bytes": str(freetext_bytes),
         "tail": c_string(rest["freetext"]),
         "codes_only_tail": c_string(codes_only_tail),

@@ -1,3 +1,7 @@
+## Unreleased
+
+- `Message::token(convention)` gives where a convention's token is in the decoded text, as a `Span` of bytes, so a client can replace it in place with a readable form (§6.1 rule 7). From `MECP_THROUGH_GPS` up.
+
 ## 0.0.4
 
 - Breaking: `MECP_CONVENTIONS` has three levels, `MECP_CODES_ONLY`, `MECP_THROUGH_GPS` and `MECP_ALL_CONVENTIONS`, instead of nine.

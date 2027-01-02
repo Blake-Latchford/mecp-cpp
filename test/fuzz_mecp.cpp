@@ -34,6 +34,29 @@ void check_encode(const mecp::Message &message) {
     abort();
   if (builder.encode(exact, length) != mecp::EncodeResult::too_long || exact[0] != '\0') abort();
 }
+
+/* Tokens lie in the decoded text and don't overlap (§6.1 rule 6). */
+void check_tokens(const mecp::Message &message, size_t length) {
+  const mecp::Convention conventions[] = { mecp::Convention::app_designator,
+                                           mecp::Convention::gps,
+                                           mecp::Convention::timestamp,
+                                           mecp::Convention::language,
+                                           mecp::Convention::callsign,
+                                           mecp::Convention::reference,
+                                           mecp::Convention::pax,
+                                           mecp::Convention::duration };
+  for (size_t index = 0; index < sizeof conventions / sizeof conventions[0]; index++) {
+    mecp::Span token = message.token(conventions[index]);
+    if (token.length == 0) continue;
+    if (token.start + token.length > length) abort();
+    for (size_t other = index + 1; other < sizeof conventions / sizeof conventions[0]; other++) {
+      mecp::Span later = message.token(conventions[other]);
+      if (later.length && token.start < later.start + later.length &&
+          later.start < token.start + token.length)
+        abort();
+    }
+  }
+}
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
@@ -42,6 +65,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   bool decoded = mecp::Message::decode(text, size, message);
 
   if (decoded != mecp::is_message(text, size)) abort();
-  if (decoded) check_encode(message);
+  if (!decoded) return 0;
+  const void *nul = memchr(data, '\0', size);
+  check_tokens(message, nul ? static_cast<size_t>(static_cast<const uint8_t *>(nul) - data) : size);
+  check_encode(message);
   return 0;
 }
