@@ -486,10 +486,20 @@ void test_draft_must_fit() {
 void test_gps_range() {
 #if DECODES(MECP_THROUGH_GPS)
   check(decoded("MECP/0/M01 90.000,-180.0").has_gps(), "gps range: the limits", "has_gps");
-  check(!decoded("MECP/0/M01 90.00000000000000000001,0.0").has_gps(),
+  check(decoded("MECP/0/M01 90.00000000000000000001,0.0").has_gps(),
         "gps range: just above 90 in digits that round to 90.0 as a double", "has_gps");
-  check(!decoded("MECP/0/M01 0.0,-180.00000000000000000001").has_gps(),
+  check(decoded("MECP/0/M01 0.0,-180.00000000000000000001").has_gps(),
         "gps range: just below -180 in digits that round to -180.0 as a double", "has_gps");
+  check(decoded("MECP/0/M01 -90.00000000000000710542735760100185871124267578125,0.0").has_gps(),
+        "gps range: half an ulp past -90 rounds to -90.0", "has_gps");
+  check(!decoded("MECP/0/M01 90.000000000000007105427357601001858711242675781250001,0.0").has_gps(),
+        "gps range: just over half an ulp past 90", "has_gps");
+  check(decoded("MECP/0/M01 0.0,180.0000000000000142108547152020037174224853515625").has_gps(),
+        "gps range: half an ulp past 180 rounds to 180.0", "has_gps");
+  check(!decoded("MECP/0/M01 0.0,180.00000000000001421085471520200371742248535156251").has_gps(),
+        "gps range: just over half an ulp past 180", "has_gps");
+  check(!decoded("MECP/0/M01 90.00000000000001,0.0").has_gps(), "gps range: the next double above 90",
+        "has_gps");
   check(decoded("MECP/0/M01 00089.9,-0000179.99").has_gps(), "gps range: leading zeros", "has_gps");
 #endif
 }

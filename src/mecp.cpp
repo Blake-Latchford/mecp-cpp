@@ -616,7 +616,15 @@ bool decode_convention(Freetext &freetext, Pattern pattern, Valid valid, Match &
 
 /* Whether the decimal [cursor, end) is within ±limit, compared exactly from
  * its digits (§6.1 GPS coordinates, Additional Validation). */
-bool within(const char *cursor, const char *end, int32_t limit) {
+/* The @mecp/mecp reference compares the nearest double with the limit, so a
+ * decimal past the limit by at most half an ulp of the limit is in range: it
+ * rounds to the limit, whose significand is even, so a tie does too. Half an
+ * ulp of 90 is 2^-47 and of 180 is 2^-46; these are their exact fractional
+ * digits. */
+constexpr char half_ulp_of_90[] = "00000000000000710542735760100185871124267578125";
+constexpr char half_ulp_of_180[] = "0000000000000142108547152020037174224853515625";
+
+bool within(const char *cursor, const char *end, int32_t limit, const char *half_ulp) {
   int32_t whole = 0;
   if (*cursor == '+' || *cursor == '-') cursor++;
   for (; *cursor != '.'; cursor++) {
@@ -624,14 +632,20 @@ bool within(const char *cursor, const char *end, int32_t limit) {
     if (whole > limit) return false;
   }
   if (whole < limit) return true;
-  for (cursor++; cursor < end; cursor++)
-    if (*cursor != '0') return false;
+  cursor++;
+  while (cursor < end || *half_ulp != '\0') {
+    char digit = cursor < end ? *cursor++ : '0';
+    char bound = *half_ulp != '\0' ? *half_ulp++ : '0';
+    if (digit != bound) return digit < bound;
+  }
   return true;
 }
 
 bool gps_valid(const Freetext &freetext, const Match &match, int) {
-  return within(freetext.text + match.group[0].start, freetext.text + match.group[0].end, 90) &&
-         within(freetext.text + match.group[1].start, freetext.text + match.group[1].end, 180);
+  return within(freetext.text + match.group[0].start, freetext.text + match.group[0].end, 90,
+                half_ulp_of_90) &&
+         within(freetext.text + match.group[1].start, freetext.text + match.group[1].end, 180,
+                half_ulp_of_180);
 }
 
 #endif

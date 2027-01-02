@@ -1,3 +1,7 @@
+## Unreleased
+
+- `decode()` checks a GPS coordinate's range on the nearest double, as the `@mecp/mecp` reference does, so `90.00000000000000000001` is in range.
+
 ## 0.0.4
 
 - Breaking: `MECP_CONVENTIONS` has three levels, `MECP_CODES_ONLY`, `MECP_THROUGH_GPS` and `MECP_ALL_CONVENTIONS`, instead of nine.
