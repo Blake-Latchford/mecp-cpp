@@ -147,6 +147,28 @@ struct Code {
   uint8_t number;
 };
 
+#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
+/* In §6.1 rule 5 order. */
+enum class Convention : uint8_t {
+  app_designator,
+  gps,
+#if MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS
+  timestamp,
+  language,
+  callsign,
+  reference,
+  pax,
+  duration
+#endif
+};
+
+/* Bytes of the text given to Message::decode(). */
+struct Span {
+  size_t start;
+  size_t length;
+};
+#endif
+
 /* A decoded message: decode() fills it, and a Builder made from it encodes
  * it again. Absent strings are "", absent numbers 0. It holds no pointers,
  * so it copies like any struct. Each convention's getters and storage are
@@ -215,6 +237,17 @@ public:
   std::chrono::minutes duration() const { return std::chrono::minutes(duration_); }
 #endif
 
+#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
+  /* Where the convention's token is in the decoded text, without its
+   * boundaries: the part a renderer replaces with a readable form (§6.1
+   * rule 7). {0, 0} when the convention is absent. */
+  Span token(Convention convention) const {
+    size_t index = static_cast<size_t>(convention);
+    return token_lengths_[index] ? Span{ freetext_start_ + token_starts_[index], token_lengths_[index] }
+                                 : Span{};
+  }
+#endif
+
 private:
   friend class MessageWriter;
 #if MECP_ENCODER
@@ -256,6 +289,15 @@ private:
   int32_t pax_ = 0;
 
   int32_t duration_ = 0; /* minutes, as timestamp_ */
+#endif
+
+#if MECP_CONVENTIONS >= MECP_THROUGH_GPS
+  static constexpr size_t convention_count = MECP_CONVENTIONS >= MECP_ALL_CONVENTIONS ? 8 : 2;
+  static_assert(freetext_capacity <= UINT8_MAX, "token offsets into the freetext fit in uint8_t");
+
+  size_t freetext_start_ = 0; /* in the decoded text; the tokens are offsets into the freetext */
+  uint8_t token_starts_[convention_count] = {};
+  uint8_t token_lengths_[convention_count] = {};
 #endif
 
   TextOffset string_offsets_[string_field_count] = {};
